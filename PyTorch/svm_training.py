@@ -1,4 +1,5 @@
 import os
+import warnings
 import numpy as np
 import torch
 import torch.nn as nn
@@ -53,6 +54,7 @@ class LinearSVM(nn.Module):
         nn.init.zeros_(self.linear.weight)
         nn.init.zeros_(self.linear.bias)
 
+        #Pesquisar inicializacao de Xavier
     def forward(self, x):
         """
         Computes the raw decision score for a batch of samples (not a
@@ -160,7 +162,37 @@ def stratified_kfold_indices(y, n_splits=3, seed=42):
     return folds
 
 
-def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, history=None):
+def _metrics_tensor(scores, y_true):
+    """
+    Same definitions as `compute_metrics`, but computed entirely on-device and
+    returned as a tensor [acc, sen, spe] instead of Python floats. Used to
+    score the model every epoch inside `train_linear_svm`: calling `.item()`
+    3000 times per model would force a GPU->CPU sync each epoch, so the
+    per-epoch values are kept as tensors and copied to the CPU once at the end.
+
+    Args:
+        scores: torch.Tensor of shape (n_samples,) with decision scores w.x+b.
+        y_true: torch.Tensor of shape (n_samples,) with the 0/1 labels.
+
+    Returns:
+        torch.Tensor of shape (3,): [accuracy, sensitivity, specificity].
+        sen/spe are NaN when the class is absent (0/0), like `compute_metrics`.
+    """
+    pred = scores > 0
+    pos = y_true == 1
+    neg = ~pos
+    tp = (pred & pos).sum().float()
+    tn = (~pred & neg).sum().float()
+    n_pos = pos.sum().float()
+    n_neg = neg.sum().float()
+    acc = (tp + tn) / torch.clamp(n_pos + n_neg, min=1)
+    sen = tp / n_pos  # 0/0 -> NaN, same as compute_metrics
+    spe = tn / n_neg
+    return torch.stack([acc, sen, spe])
+
+
+def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, history=None,
+                     eval_sets=None, eval_every=1):
     """
     Trains a `LinearSVM` from scratch via gradient descent on the standard
     soft-margin primal SVM objective:
@@ -214,6 +246,16 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
         history: optional dict. If given, the per-epoch 'loss', 'w_norm'
             and 'bias' are appended to it (used by diagnose_svm.py to plot
             convergence). Leave as None during normal training.
+        eval_sets: optional dict {name: (X_eval, y_eval)}. If given (requires
+            `history`), the model is scored on each set every `eval_every`
+            epochs, and history gets 'eval_epoch' (1-based epoch numbers)
+            plus '<name>_acc', '<name>_sen', '<name>_spe' (numpy arrays, one
+            value per evaluated epoch). E.g. {'train': (Xtr, ytr),
+            'val': (Xva, yva)} gives the train/validation score per epoch.
+            This only observes the model: training is identical with or
+            without it.
+        eval_every: evaluate every N epochs (the last epoch is always
+            evaluated, so the final point equals the returned model's score).
 
     Returns:
         A trained `LinearSVM` instance (already in `.eval()` mode).
@@ -244,8 +286,14 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
     else:
         sample_weight = torch.ones_like(y_signed)
 
+    if eval_sets and history is None:
+        raise ValueError("eval_sets requires a history dict to store the per-epoch scores in")
+    eval_sets = eval_sets or {}
+    eval_epochs = []
+    snapshots = {name: [] for name in eval_sets}
+
     model.train()
-    for _ in range(epochs):
+    for epoch in range(epochs):
         # https://en.wikipedia.org/wiki/Support_vector_machine#Soft-margin
         optimizer.zero_grad()
         out = model(X)
@@ -261,6 +309,21 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
             history['loss'].append(loss.item())
             history['w_norm'].append(w.detach().norm().item())
             history['bias'].append(model.linear.bias.item())
+
+        # Score the model as it is AFTER this epoch's update
+        if eval_sets and ((epoch + 1) % eval_every == 0 or epoch == epochs - 1):
+            with torch.no_grad():
+                for name, (X_eval, y_eval) in eval_sets.items():
+                    snapshots[name].append(_metrics_tensor(model(X_eval), y_eval))
+            eval_epochs.append(epoch + 1)
+
+    if eval_sets:
+        history['eval_epoch'] = np.array(eval_epochs)
+        for name, snaps in snapshots.items():
+            values = torch.stack(snaps).cpu().numpy()  # (n_evals, 3) - one sync at the end
+            history[f'{name}_acc'] = values[:, 0]
+            history[f'{name}_sen'] = values[:, 1]
+            history[f'{name}_spe'] = values[:, 2]
 
     model.eval()
     return model
@@ -328,8 +391,116 @@ def compute_metrics(y_true, y_pred):
     return acc, sen, spe
 
 
+def _mean_over_folds(fold_histories, key):
+    """Per-epoch mean of history[key] across CV folds (NaN-aware), or None if no folds."""
+    if not fold_histories:
+        return None
+    stacked = np.stack([np.asarray(h[key], dtype=float) for h in fold_histories])
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', category=RuntimeWarning)  # all-NaN epochs stay NaN
+        return np.nanmean(stacked, axis=0)
+
+
+def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_path, xscale='log'):
+    """
+    Saves one 2x3 figure with the score evolution EPOCH BY EPOCH (the
+    epoch-wise counterpart of the per-C validation curve).
+
+    Row 1 - cross-validation (mean over folds), one line per C:
+      A. validation sensitivity  (the C-selection criterion)
+      B. training sensitivity
+      C. validation specificity  (a model that calls everything "seizure"
+         has sensitivity 1 - specificity shows whether that is happening)
+    Row 2:
+      D. chosen C: train vs validation, sensitivity (solid) and specificity
+         (dashed). The gap between the curves is the over/underfitting
+         diagnosis, now seen as training progresses.
+      E. primal objective 0.5||w||^2 + C*sum(hinge) of the final model.
+      F. final model (refit on the full training split): train vs TEST.
+         The test curve is for visualization only - choosing the epoch or C
+         by looking at it would leak the test set into model selection.
+
+    Args:
+        patient_id: e.g. 'chb01', used in the title.
+        C_grid: the candidate C values (same order as cv_curves).
+        cv_curves: list (one entry per C) of dicts with 'eval_epoch',
+            'train_sen', 'val_sen', 'train_spe', 'val_spe' (fold means), or
+            None for a C with no valid fold.
+        best_idx: index into C_grid of the chosen C.
+        final_hist: history dict of the final refit (from train_linear_svm
+            with eval_sets={'train': ..., 'test': ...}).
+        out_path: where to save the PNG.
+        xscale: 'log' (default - most of the change happens in the first
+            tens of epochs) or 'linear'.
+    """
+    colors = plt.cm.viridis(np.linspace(0, 0.9, len(C_grid)))
+    fig, axes = plt.subplots(2, 3, figsize=(19, 10.5))
+    fig.suptitle(f'Evolução por época - SVM Linear (PyTorch) - Paciente {patient_id}  '
+                 f'(C escolhido = {C_grid[best_idx]})', fontsize=14)
+
+    def style(ax, title, ylabel, ylim=(-0.03, 1.03)):
+        ax.set_title(title, loc='left', fontsize=11)
+        ax.set_xlabel('Época')
+        ax.set_ylabel(ylabel)
+        ax.set_xscale(xscale)
+        if ylim is not None:
+            ax.set_ylim(*ylim)
+        ax.grid(True, which='major', ls='--', alpha=0.5)
+
+    # --- Row 1: one line per C ---
+    panels = [
+        (axes[0, 0], 'val_sen', 'A. CV: sensibilidade de validação', 'Sensibilidade (validação)'),
+        (axes[0, 1], 'train_sen', 'B. CV: sensibilidade de treino', 'Sensibilidade (treino)'),
+        (axes[0, 2], 'val_spe', 'C. CV: especificidade de validação', 'Especificidade (validação)'),
+    ]
+    for ax, key, title, ylabel in panels:
+        for i, (C, curve) in enumerate(zip(C_grid, cv_curves)):
+            if curve is None:
+                continue
+            is_best = i == best_idx
+            ax.plot(curve['eval_epoch'], curve[key], color=colors[i],
+                    lw=2.6 if is_best else 1.2, alpha=1.0 if is_best else 0.75,
+                    zorder=3 if is_best else 2,
+                    label=f'C={C}' + ('  ★ escolhido' if is_best else ''))
+        style(ax, title, ylabel)
+    axes[0, 0].legend(loc='lower right', fontsize=9)
+
+    # --- D: chosen C, train vs validation ---
+    ax = axes[1, 0]
+    best = cv_curves[best_idx]
+    ep = best['eval_epoch']
+    ax.plot(ep, best['train_sen'], color='blue', lw=1.8, label='Sensibilidade - treino')
+    ax.plot(ep, best['val_sen'], color='orange', lw=1.8, label='Sensibilidade - validação')
+    ax.plot(ep, best['train_spe'], color='blue', lw=1.4, ls='--', label='Especificidade - treino')
+    ax.plot(ep, best['val_spe'], color='orange', lw=1.4, ls='--', label='Especificidade - validação')
+    style(ax, f'D. CV no C escolhido (C={C_grid[best_idx]}): treino vs validação', 'Score')
+    ax.legend(loc='lower right', fontsize=9)
+
+    # --- E: objective of the final model ---
+    ax = axes[1, 1]
+    loss = np.asarray(final_hist['loss'])
+    ax.plot(np.arange(1, len(loss) + 1), loss, color='#444444', lw=1.6)
+    ax.set_yscale('log')
+    style(ax, 'E. Modelo final: objetivo primal (0.5||w||² + C·Σ hinge)', 'Loss', ylim=None)
+
+    # --- F: final model, train vs test ---
+    ax = axes[1, 2]
+    ep = final_hist['eval_epoch']
+    ax.plot(ep, final_hist['train_sen'], color='blue', lw=1.8, label='Sensibilidade - treino')
+    ax.plot(ep, final_hist['test_sen'], color='red', lw=1.8, label='Sensibilidade - teste')
+    ax.plot(ep, final_hist['train_spe'], color='blue', lw=1.4, ls='--', label='Especificidade - treino')
+    ax.plot(ep, final_hist['test_spe'], color='red', lw=1.4, ls='--', label='Especificidade - teste')
+    style(ax, 'F. Modelo final: treino vs teste\n(teste só para visualização, não para escolher época/C)', 'Score')
+    ax.legend(loc='lower right', fontsize=9)
+
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(out_path, dpi=200)
+    plt.close(fig)
+
+
 def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 1, 10, 100),
-                                   epochs=3000, lr=0.01, n_splits=3, seed=42):
+                                   epochs=3000, lr=0.01, n_splits=3, seed=42,
+                                   eval_every=1, epoch_xscale='log'):
     """
     End-to-end training pipeline: for every patient with a saved feature
     dataset (X_chbXX.pt / y_chbXX.pt, produced by poincare_features.py or
@@ -372,13 +543,20 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         lr: learning rate passed to `train_linear_svm`.
         n_splits: number of cross-validation folds used to score each C.
         seed: random seed for the fold splits (model init is deterministic).
+        eval_every: score the models every N epochs for the per-epoch plots
+            (1 = every epoch; raise it to speed things up on long runs).
+        epoch_xscale: x-axis scale of the per-epoch plots, 'log' or 'linear'.
 
     Returns:
         None. Side effects: prints per-patient and aggregate metrics to
         stdout; writes `models_torch/svm_linear_<patient>.pt` and
         `models_torch/scaler_<patient>.pt` per patient; writes
         `results/curves_torch/validation_curve_<patient>.png` per patient;
-        writes `results/svm_linear_performance_torch.png` once at the end.
+        writes `results/curves_torch/epoch_curve_<patient>.png` (score per
+        epoch, see `plot_epoch_curves`) and `epoch_curves_<patient>.npz`
+        (the raw per-epoch numbers, to re-plot without retraining) per
+        patient; writes `results/svm_linear_performance_torch.png` once at
+        the end.
     """
     print(f"Iniciando Treinamento Específico por Paciente (Taxa de Treino: {training_rate*100}%)")
     print("Modelo: SVM Linear via PyTorch (hinge loss, gradiente descendente) - controle total dos hiperparâmetros")
@@ -394,6 +572,14 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     os.makedirs(curves_dir, exist_ok=True)
     os.makedirs(models_dir, exist_ok=True)
 
+    #TODO fazer um gráfico ao longo das épocas 
+    #TODO pesquisar se outros artigos utilizam os trechos de EEG espalhados
+    #TODO pesquisar se outros artigos também usam apenas 1 segundo de trecho
+    #TODO verificar imagens do EEG e comparar pacientes que deram sens = 1 dos que funcionaram
+        # coisas como ordem de grandeza, presença de ruido, altura de picos na hora da crise
+
+    #TODO verificar se inicilizacao randomica ou nula influencia SVM
+    
     for i in range(1, 25):
         patient_id = f"chb{i:02d}"
         x_path = os.path.join(SCRIPT_DIR, f"X_{patient_id}.pt")
@@ -432,8 +618,10 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         folds = stratified_kfold_indices(y_train, n_splits=n_splits, seed=seed)
 
         mean_train_scores, mean_test_scores = [], []
+        cv_curves = []  # per C: fold-mean score per epoch (for the epoch plot)
         for C in C_grid:
             fold_train_scores, fold_val_scores = [], []
+            fold_histories = []
             for train_idx, val_idx in folds:
                 Xf_train = X_train_scaled[train_idx]
                 yf_train = y_train[train_idx]
@@ -443,7 +631,13 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
                 if yf_train.sum().item() == 0 or yf_val.sum().item() == 0:
                     continue
 
-                fold_model = train_linear_svm(Xf_train, yf_train, C=C, epochs=epochs, lr=lr)
+                fold_hist = {}
+                fold_model = train_linear_svm(
+                    Xf_train, yf_train, C=C, epochs=epochs, lr=lr, history=fold_hist,
+                    eval_sets={'train': (Xf_train, yf_train), 'val': (Xf_val, yf_val)},
+                    eval_every=eval_every,
+                )
+                fold_histories.append(fold_hist)
 
                 _, train_sen, _ = compute_metrics(yf_train, predict_svm(fold_model, Xf_train))
                 _, val_sen, _ = compute_metrics(yf_val, predict_svm(fold_model, Xf_val))
@@ -452,6 +646,13 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
             mean_train_scores.append(np.nanmean(fold_train_scores) if fold_train_scores else np.nan)
             mean_test_scores.append(np.nanmean(fold_val_scores) if fold_val_scores else np.nan)
+            if fold_histories:
+                curve = {'eval_epoch': fold_histories[0]['eval_epoch']}
+                for key in ('train_sen', 'val_sen', 'train_spe', 'val_spe', 'loss'):
+                    curve[key] = _mean_over_folds(fold_histories, key)
+                cv_curves.append(curve)
+            else:
+                cv_curves.append(None)
 
         if np.all(np.isnan(mean_test_scores)):
             print(f"[AVISO] {patient_id}: nenhum fold de CV válido para escolher C. Pulando paciente.")
@@ -460,7 +661,14 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         best_C = C_grid[best_idx]
 
         # 4. Refit no treino completo com o melhor C
-        model = train_linear_svm(X_train_scaled, y_train, C=best_C, epochs=epochs, lr=lr)
+        # The test set is only OBSERVED per epoch (for the plot); it plays no
+        # part in training or in choosing C.
+        final_hist = {}
+        model = train_linear_svm(
+            X_train_scaled, y_train, C=best_C, epochs=epochs, lr=lr, history=final_hist,
+            eval_sets={'train': (X_train_scaled, y_train), 'test': (X_test_scaled, y_test)},
+            eval_every=eval_every,
+        )
 
         # 5. Avaliação no conjunto de teste (futuro cronológico)
         y_pred = predict_svm(model, X_test_scaled)
@@ -496,6 +704,27 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
         plt.savefig(os.path.join(curves_dir, f'validation_curve_{patient_id}.png'), dpi=300)
         plt.close()
+
+        # 6b. EVOLUÇÃO DO SCORE POR ÉPOCA
+        plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist,
+                          os.path.join(curves_dir, f'epoch_curve_{patient_id}.png'), xscale=epoch_xscale)
+
+        # Raw numbers, so the epoch plots can be redrawn/customized without retraining.
+        # cv_* arrays have shape (len(C_grid), n_evaluated_epochs); NaN rows = C with no valid fold.
+        n_eval = len(final_hist['eval_epoch'])
+        def cv_matrix(key, length):
+            return np.array([c[key] if c is not None else np.full(length, np.nan) for c in cv_curves])
+        np.savez(
+            os.path.join(curves_dir, f'epoch_curves_{patient_id}.npz'),
+            C_grid=np.array(C_grid, dtype=float), best_C=best_C,
+            eval_epoch=final_hist['eval_epoch'],
+            cv_train_sen=cv_matrix('train_sen', n_eval), cv_val_sen=cv_matrix('val_sen', n_eval),
+            cv_train_spe=cv_matrix('train_spe', n_eval), cv_val_spe=cv_matrix('val_spe', n_eval),
+            cv_loss=cv_matrix('loss', epochs),
+            final_loss=np.array(final_hist['loss']),
+            final_train_sen=final_hist['train_sen'], final_train_spe=final_hist['train_spe'],
+            final_test_sen=final_hist['test_sen'], final_test_spe=final_hist['test_spe'],
+        )
 
     # 7. Relatório Final e Gráfico Geral
     if all_accuracies:
