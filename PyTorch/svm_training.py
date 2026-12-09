@@ -76,7 +76,31 @@ class LinearSVM(nn.Module):
         """
         # squeeze(-1) pra remover a dimensão de saída do Linear (batch_size, 1) -> (batch_size,)
         return self.linear(x).squeeze(-1)
+    
+def _objective_loss(model, X_eval, y_eval, C, class_weight_balanced=True):
+    """Computes primal SVM objective on (X_eval, y_eval) under torch.no_grad()."""
+    with torch.no_grad():
+        y_signed = (y_eval.float() * 2 - 1)
+        if class_weight_balanced:
+            n_pos = (y_eval == 1).sum().item()
+            n_neg = (y_eval == 0).sum().item()
+            total = n_pos + n_neg
+            w_pos = total / (2.0 * n_pos) if n_pos > 0 else 1.0
+            w_neg = total / (2.0 * n_neg) if n_neg > 0 else 1.0
+            sample_weight = torch.where(
+                y_eval == 1,
+                torch.full_like(y_signed, w_pos),
+                torch.full_like(y_signed, w_neg),
+            )
+        else:
+            sample_weight = torch.ones_like(y_signed)
 
+        out = model(X_eval)
+        hinge = torch.clamp(1 - y_signed * out, min=0)
+        weighted_hinge = (hinge * sample_weight).sum()
+        w = model.linear.weight
+        return (0.5 * (w ** 2).sum() + C * weighted_hinge).item()
+    
 # Pre-processing recommended by Scikit-learn's SVM documentation: 
 # https://scikit-learn.org/stable/modules/svm.html#tips-for-using-svm
 # https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html
@@ -294,6 +318,7 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
     eval_sets = eval_sets or {}
     eval_epochs = []
     snapshots = {name: [] for name in eval_sets}
+    loss_snapshots = {name: [] for name in eval_sets}
 
     model.train()
     for epoch in range(epochs):
@@ -318,6 +343,9 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
             with torch.no_grad():
                 for name, (X_eval, y_eval) in eval_sets.items():
                     snapshots[name].append(_metrics_tensor(model(X_eval), y_eval))
+                    loss_snapshots[name].append(
+                        _objective_loss(model, X_eval, y_eval, C, class_weight_balanced=class_weight_balanced)
+                    )
             eval_epochs.append(epoch + 1)
 
     if eval_sets:
@@ -327,6 +355,7 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
             history[f'{name}_acc'] = values[:, 0]
             history[f'{name}_sen'] = values[:, 1]
             history[f'{name}_spe'] = values[:, 2]
+            history[f'{name}_loss'] = np.asarray(loss_snapshots[name], dtype=float)
 
     model.eval()
     return model
@@ -477,12 +506,19 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
     style(ax, f'D. CV no C escolhido (C={C_grid[best_idx]}): treino vs validação', 'Score')
     ax.legend(loc='lower right', fontsize=9)
 
-    # --- E: objective of the final model ---
+    # --- E: train vs validation loss for chosen C (CV fold mean) ---
     ax = axes[1, 1]
-    loss = np.asarray(final_hist['loss'])
-    ax.plot(np.arange(1, len(loss) + 1), loss, color='#444444', lw=1.6)
+    best = cv_curves[best_idx]
+    if best is not None and 'train_loss' in best and 'val_loss' in best:
+        ep_loss = best['eval_epoch']
+        ax.plot(ep_loss, best['train_loss'], color='blue', lw=1.8, label='Loss - treino (CV)')
+        ax.plot(ep_loss, best['val_loss'], color='orange', lw=1.8, label='Loss - validação (CV)')
+        ax.legend(loc='upper right', fontsize=9)
+    else:
+        loss = np.asarray(final_hist['loss'])
+        ax.plot(np.arange(1, len(loss) + 1), loss, color='#444444', lw=1.6, label='Loss - treino (final)')
     ax.set_yscale('log')
-    style(ax, 'E. Modelo final: objetivo primal (0.5||w||² + C·Σ hinge)', 'Loss', ylim=None)
+    style(ax, f'E. Loss treino vs validação (CV, C={C_grid[best_idx]})', 'Loss', ylim=None)
 
     # --- F: final model, train vs test ---
     ax = axes[1, 2]
@@ -665,7 +701,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
             mean_test_scores.append(np.nanmean(fold_val_scores) if fold_val_scores else np.nan)
             if fold_histories:
                 curve = {'eval_epoch': fold_histories[0]['eval_epoch']}
-                for key in ('train_sen', 'val_sen', 'train_spe', 'val_spe', 'loss'):
+                for key in ('train_sen', 'val_sen', 'train_spe', 'val_spe', 'train_loss', 'val_loss', 'loss'):
                     curve[key] = _mean_over_folds(fold_histories, key)
                 cv_curves.append(curve)
             else:
@@ -744,6 +780,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
             eval_epoch=final_hist['eval_epoch'],
             cv_train_sen=cv_matrix('train_sen', n_eval), cv_val_sen=cv_matrix('val_sen', n_eval),
             cv_train_spe=cv_matrix('train_spe', n_eval), cv_val_spe=cv_matrix('val_spe', n_eval),
+            cv_train_loss=cv_matrix('train_loss', n_eval), cv_val_loss=cv_matrix('val_loss', n_eval),
             cv_loss=cv_matrix('loss', epochs),
             final_loss=np.array(final_hist['loss']),
             final_train_sen=final_hist['train_sen'], final_train_spe=final_hist['train_spe'],
