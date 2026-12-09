@@ -570,7 +570,17 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
     curves_dir = os.path.join(SCRIPT_DIR, 'results', 'curves_torch')
     models_dir = os.path.join(SCRIPT_DIR, 'models_torch')
-    os.makedirs(curves_dir, exist_ok=True)
+    features_dir = os.path.join(SCRIPT_DIR, 'poincare_features_data')
+
+    run_folder_name = build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed)
+    run_root = os.path.join(curves_dir, run_folder_name)
+    validations_dir = os.path.join(run_root, 'validations')
+    epoch_evolution_dir = os.path.join(run_root, 'epoch_evolution')
+    results_dir = os.path.join(run_root, 'results')
+
+    os.makedirs(validations_dir, exist_ok=True)
+    os.makedirs(epoch_evolution_dir, exist_ok=True)
+    os.makedirs(results_dir, exist_ok=True)
     os.makedirs(models_dir, exist_ok=True)
 
     #@TODO fazer um gráfico ao longo das épocas - Feito
@@ -582,8 +592,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
     for i in range(1, 25):
         patient_id = f"chb{i:02d}"
-        x_path = os.path.join(SCRIPT_DIR, f"X_{patient_id}.pt")
-        y_path = os.path.join(SCRIPT_DIR, f"y_{patient_id}.pt")
+        x_path = os.path.join(features_dir, f"X_{patient_id}.pt")
+        y_path = os.path.join(features_dir, f"y_{patient_id}.pt")
 
         if not os.path.exists(x_path) or not os.path.exists(y_path):
             continue
@@ -706,20 +716,23 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         plt.legend(loc='best')
         plt.tight_layout()
 
-        plt.savefig(os.path.join(curves_dir, f'validation_curve_{patient_id}.png'), dpi=300)
+        plt.savefig(os.path.join(validations_dir, f'validation_curve_{patient_id}.png'), dpi=300)
         plt.close()
 
         # 6b. EVOLUÇÃO DO SCORE POR ÉPOCA
-        plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist,
-                          os.path.join(curves_dir, f'epoch_curve_{patient_id}.png'), xscale=epoch_xscale)
-
+        plot_epoch_curves(
+            patient_id, C_grid, cv_curves, best_idx, final_hist,
+            os.path.join(epoch_evolution_dir, f'epoch_curve_{patient_id}.png'),
+            xscale=epoch_xscale,
+        )
+        
         # Raw numbers, so the epoch plots can be redrawn/customized without retraining.
         # cv_* arrays have shape (len(C_grid), n_evaluated_epochs); NaN rows = C with no valid fold.
         n_eval = len(final_hist['eval_epoch'])
         def cv_matrix(key, length):
             return np.array([c[key] if c is not None else np.full(length, np.nan) for c in cv_curves])
         np.savez(
-            os.path.join(curves_dir, f'epoch_curves_{patient_id}.npz'),
+            os.path.join(results_dir, f'epoch_curves_{patient_id}.npz'),
             C_grid=np.array(C_grid, dtype=float), best_C=best_C,
             eval_epoch=final_hist['eval_epoch'],
             cv_train_sen=cv_matrix('train_sen', n_eval), cv_val_sen=cv_matrix('val_sen', n_eval),
@@ -771,9 +784,26 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
         plt.tight_layout()
 
-        plt.savefig(os.path.join(SCRIPT_DIR, 'results', 'svm_linear_performance_torch.png'), dpi=300)
+        plt.savefig(os.path.join(results_dir, 'svm_linear_performance_torch.png'), dpi=300)
         plt.close(fig)
         print(f"Gráficos salvos na pasta '{os.path.join(SCRIPT_DIR, 'results')}'")
+
+        with open(os.path.join(results_dir, 'training_results.txt'), 'w', encoding='utf-8') as f:
+            f.write("\n".join(log_lines) + "\n")
+
+
+log_lines = []
+def log_print(msg=""):
+    print(msg)
+    log_lines.append(msg)
+
+def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed):
+    c_start = C_grid[0] if len(C_grid) > 0 else "none"
+    c_end = C_grid[-1] if len(C_grid) > 0 else "none"
+    return (
+        f"rate{training_rate}_C{c_start}-{c_end}_nC{len(C_grid)}_"
+        f"ep{epochs}_lr{lr}_splits{n_splits}_seed{seed}"
+    )
 
 def parse_args():
     parser = argparse.ArgumentParser(
