@@ -566,9 +566,9 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         patient; writes `results/svm_linear_performance_torch.png` once at
         the end.
     """
-    print(f"Iniciando Treinamento Específico por Paciente (Taxa de Treino: {training_rate*100}%)")
-    print("Modelo: SVM Linear via PyTorch (hinge loss, gradiente descendente)")
-    print(f"Hiperparâmetros: epochs={epochs}, lr={lr}, C_grid={C_grid}, n_splits={n_splits}, device={DEVICE}")
+    log_print(f"Iniciando Treinamento Específico por Paciente (Taxa de Treino: {training_rate*100}%)")
+    log_print("Modelo: SVM Linear via PyTorch (hinge loss, gradiente descendente)")
+    log_print(f"Hiperparâmetros: epochs={epochs}, lr={lr}, C_grid={C_grid}, n_splits={n_splits}, device={DEVICE}")
 
     all_accuracies = []
     all_sensitivities = []
@@ -605,8 +605,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         if not os.path.exists(x_path) or not os.path.exists(y_path):
             continue
 
-        print(f"\n{'-'*40}")
-        print(f"Processando Paciente: {patient_id}")
+        log_print(f"\n{'-'*40}")
+        log_print(f"Processando Paciente: {patient_id}")
 
         # map_location: poincare_features.py saves these on the GPU when available
         X = torch.load(x_path, map_location=DEVICE).float()
@@ -618,11 +618,11 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         y_train, y_test = y[:split_idx], y[split_idx:]
 
         if y_train.sum().item() == 0 or y_test.sum().item() == 0:
-            print(f"[AVISO] {patient_id} sem crises no treino ou teste. Pulando paciente.")
+            log_print(f"[AVISO] {patient_id} sem crises no treino ou teste. Pulando paciente.")
             continue
         if y_train.sum().item() < n_splits:
             # Every CV fold would lack seizures in train or validation -> no C can be scored
-            print(f"[AVISO] {patient_id} tem menos de {n_splits} janelas de crise no treino. Pulando paciente.")
+            log_print(f"[AVISO] {patient_id} tem menos de {n_splits} janelas de crise no treino. Pulando paciente.")
             continue
 
         # 2. Padronização
@@ -631,7 +631,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         X_test_scaled = apply_scaler(X_test, mean, std)
 
         # 3. Stratified K-Fold + grid search manual sobre C
-        print(f"[{patient_id}] Tunando hiperparâmetro C via {n_splits}-fold CV (scoring=recall)...")
+        log_print(f"[{patient_id}] Tunando hiperparâmetro C via {n_splits}-fold CV (scoring=recall)...")
         folds = stratified_kfold_indices(y_train, n_splits=n_splits, seed=seed)
 
         mean_train_scores, mean_test_scores = [], []
@@ -672,7 +672,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
                 cv_curves.append(None)
 
         if np.all(np.isnan(mean_test_scores)):
-            print(f"[AVISO] {patient_id}: nenhum fold de CV válido para escolher C. Pulando paciente.")
+            log_print(f"[AVISO] {patient_id}: nenhum fold de CV válido para escolher C. Pulando paciente.")
             continue
         best_idx = int(np.nanargmax(mean_test_scores))
         best_C = C_grid[best_idx]
@@ -700,8 +700,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         all_specificities.append(spe)
         trained_patients.append(patient_id)
 
-        print(f"[{patient_id}] Melhor Parâmetro: C={best_C}")
-        print(f"[{patient_id}] Sensibilidade: {sen:.4f} | Especificidade: {spe:.4f} | Acurácia: {acc:.4f}")
+        log_print(f"[{patient_id}] Melhor Parâmetro: C={best_C}")
+        log_print(f"[{patient_id}] Sensibilidade: {sen:.4f} | Especificidade: {spe:.4f} | Acurácia: {acc:.4f}")
 
         # Salva os modelos
         torch.save(
