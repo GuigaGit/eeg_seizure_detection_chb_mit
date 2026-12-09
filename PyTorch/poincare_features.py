@@ -456,6 +456,9 @@ if __name__ == "__main__":
     window_sec = 1
     sfreq = 256
 
+    features_dir = os.path.join(SCRIPT_DIR, 'poincare_features_data')
+    os.makedirs(features_dir, exist_ok=True)
+
     for patient_id, group in df.groupby('patient'):
         print(f"Processando características Poincaré (PyTorch) para {patient_id}...")
 
@@ -474,6 +477,6 @@ if __name__ == "__main__":
         if X_patient:
             X_stacked = torch.cat(X_patient, dim=0)
             y_stacked = torch.cat(y_patient, dim=0)
-            torch.save(X_stacked, os.path.join(SCRIPT_DIR, f'X_{patient_id}.pt'))
-            torch.save(y_stacked, os.path.join(SCRIPT_DIR, f'y_{patient_id}.pt'))
+            torch.save(X_stacked, os.path.join(features_dir, f'X_{patient_id}.pt'))
+            torch.save(y_stacked, os.path.join(features_dir, f'y_{patient_id}.pt'))
             print(f"Salvo {patient_id}: X={tuple(X_stacked.shape)}")
