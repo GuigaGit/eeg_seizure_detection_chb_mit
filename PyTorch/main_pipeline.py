@@ -7,6 +7,8 @@ import argparse
 # Scripts are resolved next to this file (not the cwd), so the pipeline runs
 # both from inside PyTorch/ and from the repository root.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+FEATURES_DIR = os.path.join(SCRIPT_DIR, 'poincare_features_data')
+os.makedirs(FEATURES_DIR, exist_ok=True)
 
 def run_script(script_name, extra_args=None):
     print(f"\n{'='*50}")
