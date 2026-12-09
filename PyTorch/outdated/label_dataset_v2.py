@@ -9,9 +9,8 @@ mne.set_log_level('ERROR')  # This forces MNE to only print fatal errors, hiding
 
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-# Caminhos resolvidos a partir da localização do script (não do cwd), para
-# que main_pipeline.py funcione tanto rodando de dentro de PyTorch/ quanto
-# da raiz do repositório.
+# Caminhos relativos para que o arquivo de rotulo
+# nao precise ser executado no mesmo diretorio do dataset
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 
@@ -346,7 +345,7 @@ def build_complete_dataset(base_path, global_labels_csv, window_sec=4):
 
 
 if __name__ == "__main__":
-    df = pd.read_csv(os.path.join(REPO_ROOT, 'chb_mit_global_labels.csv'))
+    df = pd.read_csv(os.path.join(SCRIPT_DIR, 'chb_mit_global_labels.csv'))
 
     base_path = DATASET_DIR
     window_sec = 4
