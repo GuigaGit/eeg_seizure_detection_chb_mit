@@ -498,6 +498,14 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
     fig.savefig(out_path, dpi=200)
     plt.close(fig)
 
+def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed):
+    c_start = C_grid[0] if len(C_grid) > 0 else "none"
+    c_end = C_grid[-1] if len(C_grid) > 0 else "none"
+    return (
+        f"rate{training_rate}_C{c_start}-{c_end}_nC{len(C_grid)}_"
+        f"ep{epochs}_lr{lr}_splits{n_splits}_seed{seed}"
+    )
+
 def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 1, 10, 100),
                                    epochs=3000, lr=0.01, n_splits=3, seed=42,
                                    eval_every=1, epoch_xscale='log'):
@@ -744,15 +752,20 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
     # 7. Relatório Final e Gráfico Geral
     if all_accuracies:
-        print(f"\n{'='*40}")
-        print("PERFORMANCE GERAL DO SVM LINEAR (PyTorch)")
-        print(f"{'='*40}")
-        print(f"Média Sensibilidade: {np.mean(all_sensitivities):.4f}")
-        print(f"Média Especificidade: {np.mean(all_specificities):.4f}")
-        print(f"Média Acurácia:      {np.mean(all_accuracies):.4f}")
-        print(f"{'='*40}")
+        log_print(f"\n{'='*40}")
+        log_print("PERFORMANCE GERAL DO SVM LINEAR (PyTorch)")
+        log_print(f"{'='*40}")
+        log_print(f"Média Sensibilidade: {np.mean(all_sensitivities):.4f}")
+        log_print(f"Média Especificidade: {np.mean(all_specificities):.4f}")
+        log_print(f"Média Acurácia:      {np.mean(all_accuracies):.4f}")
+        log_print(f"{'='*40}")
 
-        print("\nGerando gráficos de performance geral...")
+        log_print("\nGerando gráficos de performance geral...")
+        ...
+        log_print(f"Gráficos salvos na pasta '{results_dir}'")
+
+        with open(os.path.join(results_dir, 'training_results.txt'), 'w', encoding='utf-8') as f:
+            f.write("\n".join(log_lines) + "\n")
 
         patient_labels = trained_patients
         x = np.arange(len(patient_labels))
@@ -785,18 +798,10 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
         plt.savefig(os.path.join(results_dir, 'svm_linear_performance_torch.png'), dpi=300)
         plt.close(fig)
-        print(f"Gráficos salvos na pasta '{os.path.join(SCRIPT_DIR, 'results')}'")
+        log_print(f"Gráficos salvos na pasta '{os.path.join(SCRIPT_DIR, 'results')}'")
 
         with open(os.path.join(results_dir, 'training_results.txt'), 'w', encoding='utf-8') as f:
             f.write("\n".join(log_lines) + "\n")
-
-def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed):
-    c_start = C_grid[0] if len(C_grid) > 0 else "none"
-    c_end = C_grid[-1] if len(C_grid) > 0 else "none"
-    return (
-        f"rate{training_rate}_C{c_start}-{c_end}_nC{len(C_grid)}_"
-        f"ep{epochs}_lr{lr}_splits{n_splits}_seed{seed}"
-    )
 
 def parse_args():
     parser = argparse.ArgumentParser(
