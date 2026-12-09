@@ -109,6 +109,6 @@ if __name__ == "__main__":
 
     # Salvar CSV Global (Muito útil para treinar o classificador com todos os dados)
     df_global = pd.DataFrame(todos_os_labels)
-    global_labels_path = os.path.join(REPO_ROOT, 'chb_mit_global_labels.csv')
+    global_labels_path = os.path.join(SCRIPT_DIR, 'chb_mit_global_labels.csv')
     df_global.to_csv(global_labels_path, index=False)
     print(f"\nProcessamento concluído! CSV Global gerado em: {global_labels_path}")

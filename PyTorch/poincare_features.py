@@ -450,7 +450,7 @@ def process_single_file(file_name, group, base_path, window_sec, sfreq):
         return None
 
 if __name__ == "__main__":
-    df = pd.read_csv(os.path.join(REPO_ROOT, 'chb_mit_global_labels.csv'))
+    df = pd.read_csv(os.path.join(SCRIPT_DIR, 'chb_mit_global_labels.csv'))
 
     base_path = DATASET_DIR
     window_sec = 1

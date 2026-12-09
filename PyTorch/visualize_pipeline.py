@@ -37,7 +37,7 @@ def load_real_segments(base_path=None):
         the recording's sampling frequency in Hz.
     """
     base_path = base_path or DATASET_DIR
-    df = pd.read_csv(os.path.join(REPO_ROOT, 'chb_mit_global_labels.csv'))
+    df = pd.read_csv(os.path.join(SCRIPT_DIR, 'chb_mit_global_labels.csv'))
     df_patient = df[df['patient'] == 'chb01']
 
     seizure_file_info = df_patient[df_patient['label'] == 1].iloc[0]
