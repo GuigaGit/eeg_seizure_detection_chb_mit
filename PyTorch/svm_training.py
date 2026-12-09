@@ -5,11 +5,13 @@ import torch
 import torch.nn as nn
 import matplotlib
 
+# trocar os parametros de trainamento direto pelo terminal
+import argparse
+
 # Non-interactive backend: this script only saves figures to disk. A GUI
 # backend can crash at exit on headless/SSH servers with
 # "ICE default IO error handler doing an exit() ... errno = 32".
-# This is necessary because it was causing failures at the end of running]
-# the script on Lecun
+# This is necessary because it was causing failures at the end of running the script on Lecun
 # https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -54,7 +56,7 @@ class LinearSVM(nn.Module):
         nn.init.zeros_(self.linear.weight)
         nn.init.zeros_(self.linear.bias)
 
-        #Pesquisar inicializacao de Xavier
+        #Pesquisar inicializacao de Xavier - muito usado em deep learning. Nao faz sentido aqui
     def forward(self, x):
         """
         Computes the raw decision score for a batch of samples (not a
@@ -497,7 +499,6 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
     fig.savefig(out_path, dpi=200)
     plt.close(fig)
 
-
 def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 1, 10, 100),
                                    epochs=3000, lr=0.01, n_splits=3, seed=42,
                                    eval_every=1, epoch_xscale='log'):
@@ -559,7 +560,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         the end.
     """
     print(f"Iniciando Treinamento Específico por Paciente (Taxa de Treino: {training_rate*100}%)")
-    print("Modelo: SVM Linear via PyTorch (hinge loss, gradiente descendente) - controle total dos hiperparâmetros")
+    print("Modelo: SVM Linear via PyTorch (hinge loss, gradiente descendente)")
     print(f"Hiperparâmetros: epochs={epochs}, lr={lr}, C_grid={C_grid}, n_splits={n_splits}, device={DEVICE}")
 
     all_accuracies = []
@@ -572,14 +573,13 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     os.makedirs(curves_dir, exist_ok=True)
     os.makedirs(models_dir, exist_ok=True)
 
-    #TODO fazer um gráfico ao longo das épocas 
-    #TODO pesquisar se outros artigos utilizam os trechos de EEG espalhados
-    #TODO pesquisar se outros artigos também usam apenas 1 segundo de trecho
-    #TODO verificar imagens do EEG e comparar pacientes que deram sens = 1 dos que funcionaram
+    #@TODO fazer um gráfico ao longo das épocas - Feito
+    #@TODO verificar se inicilizacao randomica ou nula influencia SVM - convex probelm
+    #@TODO pesquisar se outros artigos utilizam os trechos de EEG espalhados
+    #@TODO pesquisar se outros artigos também usam apenas 1 segundo de trecho
+    #@TODO verificar imagens do EEG e comparar pacientes que deram sens = 1 dos que funcionaram
         # coisas como ordem de grandeza, presença de ruido, altura de picos na hora da crise
 
-    #TODO verificar se inicilizacao randomica ou nula influencia SVM
-    
     for i in range(1, 25):
         patient_id = f"chb{i:02d}"
         x_path = os.path.join(SCRIPT_DIR, f"X_{patient_id}.pt")
@@ -671,6 +671,10 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         )
 
         # 5. Avaliação no conjunto de teste (futuro cronológico)
+
+        #@TODO adicionar curva loss na validacao tbm junto com o treino para comparar melhor e ver o overfitting
+        #@TODO mudar os plots dos gráficos para testar ao fim do treinamento e mostrar testes também
+        #talvez nao seja adequado pegar sempre o melhor modelo da ultima epoca - melhorar isso pois pode haver overfitting
         y_pred = predict_svm(model, X_test_scaled)
         acc, sen, spe = compute_metrics(y_test, y_pred)
 
@@ -771,6 +775,72 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         plt.close(fig)
         print(f"Gráficos salvos na pasta '{os.path.join(SCRIPT_DIR, 'results')}'")
 
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Treina modelos SVM lineares específicos por paciente sobre features de Poincaré."
+    )
+    parser.add_argument(
+        "--training-rate",
+        type=float,
+        default=0.50,
+        help="Fração cronológica inicial usada para treino (padrão: 0.50).",
+    )
+    parser.add_argument(
+        "--c-grid",
+        type=str,
+        default="0.001,0.01,0.1,1,10,100",
+        help="Valores de C separados por vírgula (padrão: 0.001,0.01,0.1,1,10,100).",
+    )
+    parser.add_argument(
+        "--epochs",
+        type=int,
+        default=3000,
+        help="Número de épocas de gradiente descendente (padrão: 3000).",
+    )
+    parser.add_argument(
+        "--lr",
+        type=float,
+        default=0.01,
+        help="Taxa de aprendizado inicial do Adam (padrão: 0.01).",
+    )
+    parser.add_argument(
+        "--n-splits",
+        type=int,
+        default=3,
+        help="Número de folds na Stratified K-Fold CV (padrão: 3).",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Semente aleatória para divisão dos folds (padrão: 42).",
+    )
+    parser.add_argument(
+        "--eval-every",
+        type=int,
+        default=1,
+        help="Frequência em épocas para registrar métricas nas curvas (padrão: 1).",
+    )
+    parser.add_argument(
+        "--epoch-xscale",
+        type=str,
+        default="log",
+        choices=["log", "linear"],
+        help="Escala do eixo X nos gráficos por época: log ou linear (padrão: log).",
+    )
+    return parser.parse_args()
+
 
 if __name__ == "__main__":
-    train_patient_specific_models(training_rate=0.50)
+    args = parse_args()
+    c_grid = tuple(float(v.strip()) for v in args.c_grid.split(",") if v.strip())
+    train_patient_specific_models(
+        training_rate=args.training_rate,
+        C_grid=c_grid,
+        epochs=args.epochs,
+        lr=args.lr,
+        n_splits=args.n_splits,
+        seed=args.seed,
+        eval_every=args.eval_every,
+        epoch_xscale=args.epoch_xscale,
+    )
