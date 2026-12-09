@@ -23,6 +23,10 @@ DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 # da raiz do repositório.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
+log_lines = []
+def log_print(msg=""):
+    print(msg)
+    log_lines.append(msg)
 
 # https://en.wikipedia.org/wiki/Support_vector_machine
 #     Hinge loss is defined as: max(0, 1 - y * (w^T x + b)), where y in {-1, 1}.
@@ -101,7 +105,6 @@ def fit_scaler(X):
     std = torch.where(std == 0, torch.ones_like(std), std)
     return mean, std
 
-
 def apply_scaler(X, mean, std):
     """
     Standardizes data using a previously fitted (mean, std) pair: (X - mean)
@@ -163,7 +166,6 @@ def stratified_kfold_indices(y, n_splits=3, seed=42):
         folds.append((train_idx, test_idx))
     return folds
 
-
 def _metrics_tensor(scores, y_true):
     """
     Same definitions as `compute_metrics`, but computed entirely on-device and
@@ -191,7 +193,6 @@ def _metrics_tensor(scores, y_true):
     sen = tp / n_pos  # 0/0 -> NaN, same as compute_metrics
     spe = tn / n_neg
     return torch.stack([acc, sen, spe])
-
 
 def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, history=None,
                      eval_sets=None, eval_every=1):
@@ -330,7 +331,6 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
     model.eval()
     return model
 
-
 def predict_svm(model, X):
     """
     Predicts binary labels for a batch of (already standardized) samples,
@@ -391,7 +391,6 @@ def compute_metrics(y_true, y_pred):
     sen = tp / (tp + fn) if (tp + fn) > 0 else float('nan')
     spe = tn / (tn + fp) if (tn + fp) > 0 else float('nan')
     return acc, sen, spe
-
 
 def _mean_over_folds(fold_histories, key):
     """Per-epoch mean of history[key] across CV folds (NaN-aware), or None if no folds."""
@@ -791,12 +790,6 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         with open(os.path.join(results_dir, 'training_results.txt'), 'w', encoding='utf-8') as f:
             f.write("\n".join(log_lines) + "\n")
 
-
-log_lines = []
-def log_print(msg=""):
-    print(msg)
-    log_lines.append(msg)
-
 def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed):
     c_start = C_grid[0] if len(C_grid) > 0 else "none"
     c_end = C_grid[-1] if len(C_grid) > 0 else "none"
@@ -859,7 +852,6 @@ def parse_args():
         help="Escala do eixo X nos gráficos por época: log ou linear (padrão: log).",
     )
     return parser.parse_args()
-
 
 if __name__ == "__main__":
     args = parse_args()
