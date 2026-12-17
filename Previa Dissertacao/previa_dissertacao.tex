@@ -52,20 +52,18 @@
 	
 	\noindent % O \noindent impede que a primeira linha do texto sofra o recuo padrão de parágrafo, deixando-o alinhado à nova margem.
 	
-	Dezenas de milhões de pessoas no mundo sofrem com doenças e distúrbios neurológicos, como por exemplo doença de Alzheimer, Parkinson e epilepsia. O acompanhamento e tratamento dos pacientes com esses distúrbios muitas vezes utiliza como principal ferramenta os exames de eletroencefalograma (EEG). O EEG é capaz de transcrever as atividades elétricas do cérebro em uma série temporal de dados que pode ser analisada por profissionais da área em questão.
+	Dezenas de milhões de pessoas no mundo sofrem com doenças e distúrbios neurológicos, como por exemplo doença de Alzheimer, Parkinson e epilepsia. O acompanhamento e tratamento dos pacientes com esses distúrbios muitas vezes utiliza como principal ferramenta os exames de eletroencefalograma (EEG). O EEG é capaz de transcrever as atividades elétricas do cérebro em uma série temporal de dados que pode ser analisada por profissionais.
 
 	Médicos e especialistas conseguem distinguir sinais de EEG obtidos durante crises epilépticas daqueles que não representam crises, além de catalogar o tipo de crise em questão.
-	Partindo da premissa de que a análise visual realizada por especialistas permite a identificação e classificação dessas crises, a literatura propõe que algoritmos de aprendizado de máquina podem ser treinados para extrair padrões semelhantes de forma automatizada.
+	Partindo da premissa de que a análise visual realizada por especialistas permite a identificação e classificação dessas crises, a literatura propõe que algoritmos de aprendizado de máquina podem ser treinados para extrair características e identificar padrões de forma automatizada.
 	
 	Neste trabalho foi proposta uma revisão bibliográfica, com estudo e potencial aprimoramento de alguns algoritmos propostos pela literatura focados em detecção de crises. 
 	
 	Para atingir tal objetivo foi utilizado o banco de dados público CHB-MIT Scalp Database \cite{physionet_chbmit}, com sinais já rotulados por profissionais da área neurológica. Os algoritmos de aprendizado de máquina foram implementados com a biblioteca PyTorch \cite{ansel2024pytorch2} do Python.
 	
-	[No fim do resumo colocar alguns resultados numéricos obtidos e aprimoramentos propostos]
-	%
-	\\[3\baselineskip]
-	%
-	\textbf{Palavras-Chave} -- Detecção de Crises Epilépticas, Aprendizado de Máquina, \textit{Support Vector Machine} (SVM), Teoria do Caos.
+	\vspace{3\baselineskip}
+	
+	\textbf{Palavras-Chave} -- Detecção de crises epilépticas, Aprendizado de máquina, Eletroencefalograma, Teoria do Caos, Support Vector Machine.
 
 	\clearpage
 
@@ -105,7 +103,7 @@
 		\item[STFT] \textit{Short-Time Fourier Transform} ou Transformada de Fourier de Tempo Curto: Transformada de Fourier aplicada a janelas sucessivas do sinal; o quadrado do seu módulo é o espectrograma.
 		\item[SUDEP] \textit{Sudden Unexpected Death in Epilepsy} ou Morte Súbita Inesperada na Epilepsia.
 		\item[SVD] \textit{Singular Value Decomposition} ou Decomposição em Valores Singulares: Fatoração de matrizes usada, neste trabalho, para calcular o PCA.
-		\item[SVM] \textit{Support Vector Machine} ou Máquina de Vetores de Suporte: Classificador supervisionado que busca encontrar a linha ou hiperplano ideal que melhor separa as diferentes classes de dados (ex: crise epiléptica vs. atividade normal).
+		\item[SVM] \textit{Support Vector Machine} ou Máquina de Vetores de Suporte: Classificador supervisionado que busca encontrar a linha ou hiperplano ideal que melhor separa as diferentes classes de dados (neste caso separar crise epiléptica da atividade cerebral normal).
 		\item[TN] \textit{True Negative} ou Verdadeiro Negativo.
 		\item[TP] \textit{True Positive} ou Verdadeiro Positivo.
 	\end{description}
@@ -122,12 +120,12 @@
 	
 	\noindent % O \noindent impede que a primeira linha do texto sofra o recuo padrão de parágrafo, deixando-o alinhado à nova margem.
 	
-	A epilepsia é uma doença neurológica crônica que causa atividades elétricas anormais e inesperadas no cérebro. Essas atividades elétricas recebem o nome de “crise epiléptica” e podem variar desde pequenos espasmos até perda de consciência \cite{einstein_epilepsia}.
-	Dados da Organização Mundial da Saúde (OMS) de 2024 estimam que 50 milhões de pessoas no mundo são afetadas por essa doença (7 a cada 1000 pessoas) \cite{who_epilepsy}, e dentre elas, cerca de 30\% dos casos são resistentes à medicação para controlar tais crises \cite{pmc11960332}. A epilepsia resistente a medicamentos está associada a riscos elevados, como acidentes, efeitos colaterais psicológicos, cognitivos e à morte súbita, chamada de \textit{Sudden Unexpected Death in Epilepsy} (SUDEP) \cite{epilepsiabrasil_sudep}.
+	A epilepsia é uma doença neurológica crônica que causa atividades elétricas anormais e inesperadas no cérebro. Essas atividades recebem o nome de “crise epiléptica” e podem variar desde pequenos espasmos até perda de consciência \cite{einstein_epilepsia}.
+	Dados da Organização Mundial da Saúde (OMS) de 2024 estimam que 50 milhões de pessoas no mundo são afetadas por essa doença (7 a cada 1000 pessoas) \cite{who_epilepsy} e dentre elas cerca de 30\% dos casos são resistentes à medicação para controlar tais crises \cite{pmc11960332}. A epilepsia resistente a medicamentos está associada a riscos elevados, como acidentes, efeitos colaterais psicológicos, cognitivos e à morte súbita, chamada de \textit{Sudden Unexpected Death in Epilepsy} (SUDEP) \cite{epilepsiabrasil_sudep}.
 	
-	A principal ferramenta utilizada para análise, caracterização e diagnóstico da epilepsia é o Eletroencefalograma (EEG). O EEG é um exame que registra a atividade elétrica do cérebro por meio de eletrodos, fornecendo informações sobre o funcionamento desse órgão. O exame de EEG pode ser invasivo, quando eletrodos intracranianos são inseridos por um neurocirurgião em um paciente anestesiado, ou não invasivo, quando os eletrodos são colocados na superfície do couro cabeludo \cite{alta_eeg}. Utilizando sinais de EEG, profissionais especializados podem identificar padrões anormais de atividade cerebral, localizar o foco das crises e classificar as síndromes epilépticas. Apesar do EEG de couro cabeludo ser amplamente utilizado por ser não invasivo, ele apresenta limitações de resolução, o que pode exigir o uso de EEG invasivo, especialmente em avaliações pré-cirúrgicas e/ou com epilepsia refratária a medicamentos \cite{epilepsycom_eeg}.
+	A principal ferramenta utilizada para análise, caracterização e diagnóstico da epilepsia é o Eletroencefalograma (EEG). O EEG é um exame que registra a atividade elétrica do cérebro por meio de eletrodos, fornecendo informações sobre o funcionamento desse órgão. O exame de EEG pode ser invasivo, quando eletrodos intracranianos são inseridos por um neurocirurgião em um paciente anestesiado, ou não invasivo, quando os eletrodos são colocados na superfície do couro cabeludo \cite{alta_eeg}. Utilizando sinais de EEG, profissionais especializados podem identificar padrões na atividade cerebral, localizar o foco das crises e classificar as síndromes epilépticas. Apesar do EEG de couro cabeludo ser amplamente utilizado por ser não invasivo, ele apresenta limitações de resolução. Por conta disso, em avaliações pré-cirúrgicas e/ou com epilepsia refratária a medicamentos pode-se exigir o uso de EEG invasivo \cite{epilepsycom_eeg}.
 
-	No EEG de couro cabeludo, o posicionamento dos eletrodos costuma seguir o Sistema Internacional 10-20 \cite{jasper1958ten}. O nome do sistema vem do fato de que os eletrodos são distribuídos em intervalos de 10\% ou 20\% das distâncias entre pontos de referência anatômicos do crânio: o násio (depressão entre a testa e o nariz), o ínio (protuberância na parte de trás da cabeça) e os pontos pré-auriculares. Dessa forma, a montagem se ajusta ao tamanho da cabeça de cada paciente, o que torna comparáveis os registros feitos em pacientes ou em momentos diferentes. Cada eletrodo é identificado por letras que indicam a região sobre a qual ele está posicionado (Fp: frontopolar; F: frontal; C: central; T: temporal; P: parietal; O: occipital; A: auricular, usado como referência nos lóbulos das orelhas), seguidas de um número ímpar para o hemisfério esquerdo, de um número par para o hemisfério direito, ou da letra ``z'' (de \textit{zero}) para a linha média, como mostra a Figura~\ref{fig:montagem_10_20}. Na nomenclatura atualizada, os eletrodos T3, T4, T5 e T6 passaram a ser chamados de T7, T8, P7 e P8, respectivamente \cite{acharya2016acns}; esta é a nomenclatura usada nos canais do CHB-MIT. Na prática, os eletrodos costumam ser fixados em uma touca elástica (Figura~\ref{fig:touca_eeg}), o que agiliza a colocação e ajuda a manter as posições previstas pelo padrão.
+	No EEG de couro cabeludo, o posicionamento dos eletrodos costuma seguir o Sistema Internacional 10-20 \cite{jasper1958ten}. O nome do sistema vem do fato de que os eletrodos são distribuídos em intervalos de 10\% ou 20\% das distâncias entre pontos de referência anatômicos do crânio: o násio (depressão entre a testa e o nariz), o ínio (protuberância na parte de trás da cabeça) e os pontos pré-auriculares. Dessa forma, a montagem se ajusta ao tamanho da cabeça de cada paciente, o que torna comparáveis os registros feitos em pacientes ou em momentos diferentes. Cada eletrodo é identificado por letras que indicam a região sobre a qual ele está posicionado (Fp: frontopolar; F: frontal; C: central; T: temporal; P: parietal; O: occipital; A: auricular, usado como referência nos lóbulos das orelhas), seguidas de um número ímpar para o hemisfério esquerdo, de um número par para o hemisfério direito, ou da letra ``z'' (de \textit{zero}) para a linha média, como mostra a Figura~\ref{fig:montagem_10_20}. Na nomenclatura atualizada, os eletrodos T3, T4, T5 e T6 passaram a ser chamados de T7, T8, P7 e P8, respectivamente \cite{acharya2016acns}. Na prática, os eletrodos costumam ser fixados em uma touca elástica, como mostra a Figura~\ref{fig:touca_eeg}, o que agiliza a colocação e ajuda a manter as posições previstas pelo padrão.
 
 
 	\begin{figure}[H]
@@ -147,7 +145,9 @@
 		\end{minipage}
 	\end{figure}
 
-	As Figuras~\ref{fig:eeg_sem_crise} e \ref{fig:eeg_com_crise} mostram trechos de 15 segundos de registros do banco de dados CHB-MIT \cite{physionet_chbmit}, visualizados no próprio site do PhysioNet. Cada linha é um canal formado pela diferença de potencial entre dois eletrodos do sistema 10-20 (por exemplo, FP1-F7) e o eixo horizontal indica o tempo decorrido desde o início do registro. No trecho sem crise, o sinal é irregular e de amplitude moderada, com apenas alguns eventos isolados de maior amplitude. No trecho com crise, a partir de aproximadamente 00:50:00, a amplitude aumenta de forma abrupta e a mudança se espalha por praticamente todos os canais. É esse tipo de diferença que os especialistas identificam visualmente e que os algoritmos de detecção automática procuram reconhecer.
+	As Figuras~\ref{fig:eeg_sem_crise} e \ref{fig:eeg_com_crise} mostram trechos de 15 segundos de registros do banco de dados \textit{CHB-MIT Scalp EEG Database}, visualizados utilizando a ferramenta de visualização de EEG disponível no site PhysioNet, que é uma plataforma para compartilhar dados biomédicos e clínicos, softwares open-source, modelos de machine learning e materiais educacionais gerida pelo Laboratório de Fisiologia Computacional do MIT \cite{physionet_chbmit}. 
+	
+	Cada linha mostrada nas figuras \ref{fig:eeg_sem_crise} e \ref{fig:eeg_com_crise} é um canal formado pela diferença de potencial entre dois eletrodos do sistema 10-20 (por exemplo, FP1-F7) e o eixo horizontal indica o tempo decorrido desde o início do registro. No trecho sem crise, o sinal é irregular e de amplitude moderada, com apenas alguns eventos isolados de maior amplitude. No trecho com crise, a partir de aproximadamente 00:50:00, a amplitude aumenta de forma abrupta e a mudança se espalha por praticamente todos os canais. É esse tipo de diferença que os especialistas identificam visualmente e que os algoritmos de detecção automática procuram reconhecer.
 
 	\begin{figure}[H]
 		\centering
@@ -166,49 +166,7 @@
 
 	A digitalização dos registros de EEG impulsionou a criação de bancos de dados, tanto públicos quanto privados \cite{ihle2012epilepsiae, freiburg_project}. Como exemplo de banco de dados público há o CHB-MIT Scalp EEG Database \cite{physionet_chbmit}, desenvolvido a partir de um estudo conjunto entre o \textit{Children’s Hospital Boston} e o \textit{Massachusetts Institute of Technology} (MIT) \cite{shoeb2009application}. A disponibilidade desses dados favorece o desenvolvimento de técnicas computacionais voltadas à detecção, classificação e previsão de crises epilépticas. A relevância e atualidade desses temas na literatura ficam evidentes pela quantidade de trabalhos publicados a respeito em anos recentes \cite{paveiestudo, ufDelRei_premio, mourad2025lightweight, panchavati2023pretrained, wu2024enhancing}. O engajamento da comunidade científica também se mostra na promoção de iniciativas como o ``Una Europa Epilepsy Data Challenge'' \cite{unaeuropa_epilepsy}, um desafio internacional criado em 2025 para fomentar o aprimoramento de algoritmos na detecção de crises utilizando uma base de dados preparada para dispositivos vestíveis (\textit{wearables}) \cite{bhagubai2025seizeit2}.
 
-	Na literatura há diversas abordagens para a detecção automática de crises de epilepsia utilizando sinais de EEG \cite{acharya2013automated}. Os resultados de cada abordagem variam conforme o domínio de extração de características do sinal e o classificador escolhido. A partir de dados do artigo de revisão \cite{prasanna2021automated}, foi feito um levantamento que relaciona alguns algoritmos com os resultados em detecção de crises, apresentado na Tabela~\ref{tab:comparacao_algoritmos}. As métricas de desempenho que aparecem na tabela são definidas na Seção~\ref{sec:metricas}.
-
-	[mudar essa tabela para colocar explicitamente resultados de algoritmos que usam Teoria do Caos - talvez nao]
-	
-	[fazer um paragrafo explicando a tabela. Os nomes tão meio jogados]
-	
-	[Talvez o conteudo esteja em desacordo com a teoria]
-	
-	[Todo o conteúdo dessa tabela foi retirado do artigo de revisao "Survey" (o famoso)]
-	
-	[Uma coisa que eu acho que dá pra fazer para melhorar essa tabela é trocar ela por artigos que eu de fato consegui replicar e o desempenho que eu obtive] 
-	
-	[Do jeito q essa tabela foi construída realmente não tá boa. Melhorar]
-	
-	[procurar no google scholar se esse artigo de revisao foi citado em algum artigo mais recente. Verificar se o conteudo dela ainda vale]
-	
-	[trocar a coluna de "Características" por algo mais genérico ou explicar com mais detalhes. Explicar com mais detalhes agora pode tornar o texto muito massante. Repensar.]
-	
-	[Explicar melhor também a coluna de "classificador". Explicar cada um]
-	
-	[Explicar melhor o termo "Dominio Nao Linear". Talvez seja um erro semantico dizer a palavra "Dominio"]
-	\begin{table}[H]
-		\centering
-		\caption{Comparação de Algoritmos para Detecção de Crises Epilépticas. Explicitar que a tabela foi tirada de um artigo de revisao (e citar o artigo)}
-		\label{tab:comparacao_algoritmos}
-		\renewcommand{\arraystretch}{1.5}
-		\makebox[\textwidth][c]{
-			\begin{tabular}{|p{2.5cm}|p{4.5cm}|p{2.2cm}|p{3.0cm}|}
-				\hline
-				\textbf{Domínio de Extração} & \textbf{Características Extraídas} & \textbf{Classificador} & \textbf{Desempenho Reportado} \\ \hline
-				
-				\textbf{Domínio do Tempo} & Quantil, amplitude interquartil, amplitude, entropia de Shannon, valor RMS, coeficiente de variação e energia & LDA e NB &  Sensibilidade: 88,27\% \newline Especificidade: 93,21\% \\ \hline
-
-				\textbf{Domínio da Frequência} & Informação de variabilidade temporal & SVM & Sensibilidade: 100\% \\ \hline
-
-				\textbf{Domínio de Tempo-Frequência} & Média dos coeficientes, potência média dos coeficientes em cada sub-banda, desvio padrão dos coeficientes, assimetria e curtose & SVM, RF, MLP e K-NN & Acurácia: 99,7\% \newline Sensibilidade: 99,65\% \newline Especificidade: 99,8\% \\ \hline
-
-				\textbf{Domínio Não Linear} & Determinismo, comprimento médio das linhas diagonais, entropia, laminaridade e tempo de aprisionamento (\textit{trapping time}) & ECOC & Sensibilidade: 97,4\% \newline Especificidade: 93,5\% \\ \hline
-				
-				[colocar uma coluna a mais com a referencia - ou colocar em alguma das células pelo menos]
-			\end{tabular}
-		}
-	\end{table}
+	Na literatura há diversas abordagens para a detecção automática de crises de epilepsia utilizando sinais de EEG \cite{acharya2013automated}. Os resultados de cada abordagem variam conforme o domínio de extração de características do sinal e o classificador escolhido. A partir de dados do artigo de revisão \cite{prasanna2021automated}, foi feito um levantamento que relaciona alguns algoritmos com os resultados em detecção de crises, apresentado na Tabela~\ref{tab:comparacao_algoritmos}.
 	
 	Atualmente diversos modelos de detecção de crises epilépticas têm alcançado resultados considerados satisfatórios para classificar sinais que representam crises e separá-los dos sinais sem crise. Mesmo assim há desafios significativos em aberto. Alguns desafios da detecção de crises epilépticas são:
 	\begin{itemize}
@@ -219,16 +177,14 @@
 
 	Diante desses desafios, este trabalho tem como objetivos compreender o estado da arte da detecção automática de crises epilépticas a partir de sinais de EEG, estudar os desafios atuais da área e identificar eventuais pontos de melhoria nas técnicas existentes. Para isso, são estudados e implementados algoritmos propostos na literatura, com ênfase nos que utilizam ferramentas da Teoria do Caos para extrair características do sinal, como o proposto em \cite{zabihi2015analysis}, avaliados com os registros do banco de dados CHB-MIT.
 
-	O restante deste documento está organizado da seguinte forma. Na Seção~\ref{sec:banco_dados}, descreve-se o banco de dados CHB-MIT, utilizado neste trabalho. Na Seção~\ref{sec:caos}, aborda-se a Teoria do Caos, que embasa algumas das soluções estudadas para detecção de crises epilépticas. Na Seção~\ref{sec:other_theories}, é feita uma breve revisão das técnicas de aprendizado de máquina utilizadas e, na Seção~\ref{sec:metricas}, são apresentadas as métricas usadas para avaliar o desempenho dos algoritmos de detecção. Por fim, os resultados e as conclusões do trabalho são apresentados nas Seções~\ref{sec:resultados} e \ref{sec:conclusao}, respectivamente.
-
 	\section{Banco de Dados}
 	\label{sec:banco_dados}
 	\noindent
-	O banco de dados escolhido para desenvolver esse trabalho foi o CHB-MIT pois é um banco de dados público bastante utilizado na literatura. Os registros têm amostragem de 256Hz, resolução de 16 bits e eletrodos no sistema 10-20 (Figura~\ref{fig:montagem_10_20}) de montagem bipolar, em que a leitura do sinal elétrico usa como referência outro eletrodo, e não uma referência única para todos os eletrodos. Por isso cada canal possui o nome em duas partes (ex.: FP1-F7); o primeiro nome é a região do eletrodo lido e o segundo é a referência. Exemplos de trechos de registros sem e com crise são mostrados nas Figuras~\ref{fig:eeg_sem_crise} e \ref{fig:eeg_com_crise}, respectivamente.
+	O banco de dados escolhido para desenvolver esse trabalho foi o CHB-MIT pois é um banco de dados público bastante utilizado na literatura. Os sinais de EEG foram amostrados com uma taxa de 256Hz, resolução de 16 bits e eletrodos no sistema 10-20 (Figura~\ref{fig:montagem_10_20}) de montagem bipolar, em que a leitura do sinal elétrico usa como referência outro eletrodo, e não uma referência única para todos os eletrodos. Por isso cada canal possui o nome em duas partes (ex.: FP1-F7); o primeiro nome é a região do eletrodo lido e o segundo é a referência.
 
-	A maior parte dos arquivos tem 23 canais. [Voltar no documento da physionet e ver se o artigo atrelado ao banco de dados explica pq tem alguns arquivos que falta canal]. Entre arquivos consecutivos há lacunas de cerca de 10 segundos por conta de limitações de hardware durante a captura dos dados de EEG [isso tá explícito no artigo]. Os intervalos de crise são extraídos dos arquivos \texttt{chbXX-summary.txt}, um por paciente.
+	A maioria dos arquivos tem 23 canais; há arquivos com mais ou menos canais e a documentação oficial do banco de dados não explica o motivo dessas divergências. Entre arquivos consecutivos há lacunas de cerca de 10 segundos por conta de limitações de hardware durante a captura dos dados de EEG. Os intervalos de crise são extraídos dos arquivos \texttt{chbXX-summary.txt}, um por paciente; em que ``XX'' é o número do paciente em questão, de 01 a 24.
 	
-	[transformar essas imagens em tabelas]
+	As figuras abaixo
 	\begin{figure}[H]
 		\centering
 		\includegraphics[width=0.5\textwidth]{"estrutura_banco_de_dados"}
@@ -539,7 +495,38 @@
 	[\url{https://en.wikipedia.org/wiki/Support_vector_machine} - Explicação matemática de como implementar]
 	[\url{https://www.geeksforgeeks.org/machine-learning/support-vector-machine-algorithm/}]
 	
-
+%	Como o treino funciona:
+%	No, it is **not** crossing between patients. Everything inside `svm_training.py` and `diagnose_svm.py` happens **within a single patient's own training set (`X_train`, `y_train`)**.
+%	
+%	---
+%	
+%	### 1. What Are the 3 Folds?
+%	
+%	The 3 folds are **3 equal-sized subsets of the 1-second EEG windows from the first half (`X_train`) of that specific patient**.
+%	
+%	Because seizures are much rarer than background windows, `stratified_kfold_indices` builds those 3 folds by:
+%	
+%	1. Taking all seizure window indices (`y_train == 1`) in that patient's training half, shuffling them, and splitting them into 3 roughly equal chunks (`pos_folds[0]`, `pos_folds[1]`, `pos_folds[2]`).
+%	2. Taking all background window indices (`y_train == 0`) in that patient's training half, shuffling them, and splitting them into 3 roughly equal chunks (`neg_folds[0]`, `neg_folds[1]`, `neg_folds[2]`).
+%	3. Pairing `pos_folds[k]` + `neg_folds[k]` so each of the 3 folds has the same seizure-to-background ratio.
+%	
+%	
+%	
+%	---
+%	
+%	### 2. What Is "Crossing" Between What?
+%	
+%	For each candidate value of `C` in `C_grid`, the cross-validation loop rotates which fold acts as the mini-test (validation) fold while training on the other two—**all using windows from the same patient**:
+%	
+%	* **Round 1:** Trains on **Folds 2 + 3**, evaluates sensitivity on **Fold 1**
+%	* **Round 2:** Trains on **Folds 1 + 3**, evaluates sensitivity on **Fold 2**
+%	* **Round 3:** Trains on **Folds 1 + 2**, evaluates sensitivity on **Fold 3**
+%	
+%	
+%	
+%	Those 3 validation sensitivity scores are averaged to decide which `C` works best for that patient. Then, all 3 folds are recombined (`X_train_scaled`) to train the final SVM for that patient, which is finally tested on that same patient's second half (`X_test_scaled`).
+%	
+%	(Note: Testing one patient's trained model on **other** patients is a separate experiment—the `inter_patient_validation.py` script mentioned in your `main_pipeline.py` comments and notes.)
 
 	\section{Métricas de Desempenho}
 	\label{sec:metricas}
