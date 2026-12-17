@@ -53,22 +53,22 @@
 	\noindent % O \noindent impede que a primeira linha do texto sofra o recuo padrão de parágrafo, deixando-o alinhado à nova margem.
 	
 	Dezenas de milhões de pessoas no mundo sofrem com doenças e distúrbios neurológicos, como por exemplo doença de Alzheimer, Parkinson e epilepsia. O acompanhamento e tratamento dos pacientes com esses distúrbios muitas vezes utiliza como principal ferramenta os exames de eletroencefalograma (EEG). O EEG é capaz de transcrever as atividades elétricas do cérebro em uma série temporal de dados que pode ser analisada por profissionais.
-
+	
 	Médicos e especialistas conseguem distinguir sinais de EEG obtidos durante crises epilépticas daqueles que não representam crises, além de catalogar o tipo de crise em questão.
 	Partindo da premissa de que a análise visual realizada por especialistas permite a identificação e classificação dessas crises, a literatura propõe que algoritmos de aprendizado de máquina podem ser treinados para extrair características e identificar padrões de forma automatizada.
 	
 	Neste trabalho foi proposta uma revisão bibliográfica, com estudo e potencial aprimoramento de alguns algoritmos propostos pela literatura focados em detecção de crises. 
 	
-	Para atingir tal objetivo foi utilizado o banco de dados público CHB-MIT Scalp Database \cite{physionet_chbmit}, com sinais já rotulados por profissionais da área neurológica. Os algoritmos de aprendizado de máquina foram implementados com a biblioteca PyTorch \cite{ansel2024pytorch2} do Python.
+	Para atingir tal objetivo foi utilizado o banco de dados público \textit{CHB-MIT Scalp EEG Database} (CHB-MIT) \cite{physionet_chbmit}, com sinais já rotulados por profissionais da área neurológica. Os algoritmos de aprendizado de máquina foram implementados com a biblioteca PyTorch \cite{ansel2024pytorch2} do Python.
 	
 	\vspace{3\baselineskip}
 	
 	\textbf{Palavras-Chave} -- Detecção de crises epilépticas, Aprendizado de máquina, Eletroencefalograma, Teoria do Caos, Support Vector Machine.
-
+	
 	\clearpage
-
+	
 	\section*{Lista de Siglas}
-
+	
 	\begin{description}
 		\item[CHB] \textit{Children's Hospital Boston}: Hospital infantil de Boston, coautor do banco de dados CHB-MIT.
 		\item[CPU] \textit{Central Processing Unit} ou Unidade Central de Processamento.
@@ -107,7 +107,7 @@
 		\item[TN] \textit{True Negative} ou Verdadeiro Negativo.
 		\item[TP] \textit{True Positive} ou Verdadeiro Positivo.
 	\end{description}
-
+	
 	\clearpage
 	
 	\section{Introdução}
@@ -124,10 +124,10 @@
 	Dados da Organização Mundial da Saúde (OMS) de 2024 estimam que 50 milhões de pessoas no mundo são afetadas por essa doença (7 a cada 1000 pessoas) \cite{who_epilepsy} e dentre elas cerca de 30\% dos casos são resistentes à medicação para controlar tais crises \cite{pmc11960332}. A epilepsia resistente a medicamentos está associada a riscos elevados, como acidentes, efeitos colaterais psicológicos, cognitivos e à morte súbita, chamada de \textit{Sudden Unexpected Death in Epilepsy} (SUDEP) \cite{epilepsiabrasil_sudep}.
 	
 	A principal ferramenta utilizada para análise, caracterização e diagnóstico da epilepsia é o Eletroencefalograma (EEG). O EEG é um exame que registra a atividade elétrica do cérebro por meio de eletrodos, fornecendo informações sobre o funcionamento desse órgão. O exame de EEG pode ser invasivo, quando eletrodos intracranianos são inseridos por um neurocirurgião em um paciente anestesiado, ou não invasivo, quando os eletrodos são colocados na superfície do couro cabeludo \cite{alta_eeg}. Utilizando sinais de EEG, profissionais especializados podem identificar padrões na atividade cerebral, localizar o foco das crises e classificar as síndromes epilépticas. Apesar do EEG de couro cabeludo ser amplamente utilizado por ser não invasivo, ele apresenta limitações de resolução. Por conta disso, em avaliações pré-cirúrgicas e/ou com epilepsia refratária a medicamentos pode-se exigir o uso de EEG invasivo \cite{epilepsycom_eeg}.
-
+	
 	No EEG de couro cabeludo, o posicionamento dos eletrodos costuma seguir o Sistema Internacional 10-20 \cite{jasper1958ten}. O nome do sistema vem do fato de que os eletrodos são distribuídos em intervalos de 10\% ou 20\% das distâncias entre pontos de referência anatômicos do crânio: o násio (depressão entre a testa e o nariz), o ínio (protuberância na parte de trás da cabeça) e os pontos pré-auriculares. Dessa forma, a montagem se ajusta ao tamanho da cabeça de cada paciente, o que torna comparáveis os registros feitos em pacientes ou em momentos diferentes. Cada eletrodo é identificado por letras que indicam a região sobre a qual ele está posicionado (Fp: frontopolar; F: frontal; C: central; T: temporal; P: parietal; O: occipital; A: auricular, usado como referência nos lóbulos das orelhas), seguidas de um número ímpar para o hemisfério esquerdo, de um número par para o hemisfério direito, ou da letra ``z'' (de \textit{zero}) para a linha média, como mostra a Figura~\ref{fig:montagem_10_20}. Na nomenclatura atualizada, os eletrodos T3, T4, T5 e T6 passaram a ser chamados de T7, T8, P7 e P8, respectivamente \cite{acharya2016acns}. Na prática, os eletrodos costumam ser fixados em uma touca elástica, como mostra a Figura~\ref{fig:touca_eeg}, o que agiliza a colocação e ajuda a manter as posições previstas pelo padrão.
-
-
+	
+	
 	\begin{figure}[H]
 		\centering
 		\begin{minipage}[b]{0.45\textwidth}
@@ -144,28 +144,28 @@
 			\label{fig:touca_eeg}
 		\end{minipage}
 	\end{figure}
-
-	As Figuras~\ref{fig:eeg_sem_crise} e \ref{fig:eeg_com_crise} mostram trechos de 15 segundos de registros do banco de dados \textit{CHB-MIT Scalp EEG Database}, visualizados utilizando a ferramenta de visualização de EEG disponível no site PhysioNet, que é uma plataforma para compartilhar dados biomédicos e clínicos, softwares open-source, modelos de machine learning e materiais educacionais gerida pelo Laboratório de Fisiologia Computacional do MIT \cite{physionet_chbmit}. 
+	
+	As Figuras~\ref{fig:eeg_sem_crise} e \ref{fig:eeg_com_crise} mostram trechos de 15 segundos de registros do banco de dados CHB-MIT, visualizados utilizando a ferramenta de visualização de EEG disponível no site PhysioNet, que é uma plataforma para compartilhar dados biomédicos e clínicos, softwares open-source, modelos de machine learning e materiais educacionais gerida pelo Laboratório de Fisiologia Computacional do \textit{Massachusetts Institute of Technology} (MIT) \cite{shoeb2009application}. 
 	
 	Cada linha mostrada nas figuras \ref{fig:eeg_sem_crise} e \ref{fig:eeg_com_crise} é um canal formado pela diferença de potencial entre dois eletrodos do sistema 10-20 (por exemplo, FP1-F7) e o eixo horizontal indica o tempo decorrido desde o início do registro. No trecho sem crise, o sinal é irregular e de amplitude moderada, com apenas alguns eventos isolados de maior amplitude. No trecho com crise, a partir de aproximadamente 00:50:00, a amplitude aumenta de forma abrupta e a mudança se espalha por praticamente todos os canais. É esse tipo de diferença que os especialistas identificam visualmente e que os algoritmos de detecção automática procuram reconhecer.
-
+	
 	\begin{figure}[H]
 		\centering
 		\includegraphics[width=0.85\textwidth]{"eeg_sem_crise_chbMIT_01"}
 		\caption{Trecho de EEG sem crise epiléptica do banco de dados CHB-MIT. Fonte: captura de tela do PhysioNet \cite{physionet_chbmit}.}
 		\label{fig:eeg_sem_crise}
-
+		
 		\vspace{0.5cm}
-
+		
 		\includegraphics[width=0.85\textwidth]{"eeg_com_crise_chbMIT_01"}
 		\caption{Trecho de EEG com crise epiléptica do banco de dados CHB-MIT. Fonte: captura de tela do PhysioNet \cite{physionet_chbmit}.}
 		\label{fig:eeg_com_crise}
 	\end{figure}
-
+	
 	\clearpage
-
-	A digitalização dos registros de EEG impulsionou a criação de bancos de dados, tanto públicos quanto privados \cite{ihle2012epilepsiae, freiburg_project}. Como exemplo de banco de dados público há o CHB-MIT Scalp EEG Database \cite{physionet_chbmit}, desenvolvido a partir de um estudo conjunto entre o \textit{Children’s Hospital Boston} e o \textit{Massachusetts Institute of Technology} (MIT) \cite{shoeb2009application}. A disponibilidade desses dados favorece o desenvolvimento de técnicas computacionais voltadas à detecção, classificação e previsão de crises epilépticas. A relevância e atualidade desses temas na literatura ficam evidentes pela quantidade de trabalhos publicados a respeito em anos recentes \cite{paveiestudo, ufDelRei_premio, mourad2025lightweight, panchavati2023pretrained, wu2024enhancing}. O engajamento da comunidade científica também se mostra na promoção de iniciativas como o ``Una Europa Epilepsy Data Challenge'' \cite{unaeuropa_epilepsy}, um desafio internacional criado em 2025 para fomentar o aprimoramento de algoritmos na detecção de crises utilizando uma base de dados preparada para dispositivos vestíveis (\textit{wearables}) \cite{bhagubai2025seizeit2}.
-
+	
+	A digitalização dos registros de EEG impulsionou a criação de bancos de dados, tanto públicos quanto privados \cite{ihle2012epilepsiae, freiburg_project}. Como exemplo de banco de dados público há o CHB-MIT, desenvolvido a partir de um estudo conjunto entre o \textit{Children’s Hospital Boston} e o MIT. A disponibilidade desses dados favorece o desenvolvimento de técnicas computacionais voltadas à detecção, classificação e previsão de crises epilépticas. A relevância e atualidade desses temas na literatura ficam evidentes pela quantidade de trabalhos publicados a respeito em anos recentes \cite{paveiestudo, ufDelRei_premio, mourad2025lightweight, panchavati2023pretrained, wu2024enhancing}. O engajamento da comunidade científica também se mostra na promoção de iniciativas como o ``Una Europa Epilepsy Data Challenge'' \cite{unaeuropa_epilepsy}, um desafio internacional criado em 2025 para fomentar o aprimoramento de algoritmos na detecção de crises utilizando uma base de dados preparada para dispositivos vestíveis (\textit{wearables}) \cite{bhagubai2025seizeit2}.
+	
 	Na literatura há diversas abordagens para a detecção automática de crises de epilepsia utilizando sinais de EEG \cite{acharya2013automated}. Os resultados de cada abordagem variam conforme o domínio de extração de características do sinal e o classificador escolhido. A partir de dados do artigo de revisão \cite{prasanna2021automated}, foi feito um levantamento que relaciona alguns algoritmos com os resultados em detecção de crises, apresentado na Tabela~\ref{tab:comparacao_algoritmos}.
 	
 	Atualmente diversos modelos de detecção de crises epilépticas têm alcançado resultados considerados satisfatórios para classificar sinais que representam crises e separá-los dos sinais sem crise. Mesmo assim há desafios significativos em aberto. Alguns desafios da detecção de crises epilépticas são:
@@ -174,14 +174,14 @@
 		\item Escassez e Qualidade dos Dados: a despeito da crescente disponibilidade de bancos de dados públicos e privados contendo sinais de EEG, dados anotados de alta qualidade e longo prazo continuam relativamente escassos devido a fatores como regulamentações de privacidade, altos custos de rotulagem e inconsistências na anotação de especialistas [citar referências]. A maioria dos conjuntos de dados públicos é pequena ou carece de diversidade de tipos de crises, o que pode levar ao \textit{overfitting} e a métricas de desempenho infladas;
 		\item Restrições computacionais em tempo real: a complexidade computacional de alguns algoritmos dificulta sua incorporação em dispositivos vestíveis para monitoramento ambulatorial de longo prazo e em tempo real.
 	\end{itemize}
-
+	
 	Diante desses desafios, este trabalho tem como objetivos compreender o estado da arte da detecção automática de crises epilépticas a partir de sinais de EEG, estudar os desafios atuais da área e identificar eventuais pontos de melhoria nas técnicas existentes. Para isso, são estudados e implementados algoritmos propostos na literatura, com ênfase nos que utilizam ferramentas da Teoria do Caos para extrair características do sinal, como o proposto em \cite{zabihi2015analysis}, avaliados com os registros do banco de dados CHB-MIT.
-
+	
 	\section{Banco de Dados}
 	\label{sec:banco_dados}
 	\noindent
 	O banco de dados escolhido para desenvolver esse trabalho foi o CHB-MIT pois é um banco de dados público bastante utilizado na literatura. Os sinais de EEG foram amostrados com uma taxa de 256Hz, resolução de 16 bits e eletrodos no sistema 10-20 (Figura~\ref{fig:montagem_10_20}) de montagem bipolar, em que a leitura do sinal elétrico usa como referência outro eletrodo, e não uma referência única para todos os eletrodos. Por isso cada canal possui o nome em duas partes (ex.: FP1-F7); o primeiro nome é a região do eletrodo lido e o segundo é a referência.
-
+	
 	A maioria dos arquivos tem 23 canais; há arquivos com mais ou menos canais e a documentação oficial do banco de dados não explica o motivo dessas divergências. Entre arquivos consecutivos há lacunas de cerca de 10 segundos por conta de limitações de hardware durante a captura dos dados de EEG. Os intervalos de crise são extraídos dos arquivos \texttt{chbXX-summary.txt}, um por paciente; em que ``XX'' é o número do paciente em questão, de 01 a 24.
 	
 	As figuras abaixo
@@ -203,15 +203,15 @@
 	\section{Teoria do Caos}
 	\label{sec:caos}
 	\noindent
-
+	
 	Um modelo matemático é uma ferramenta que serve para representar um sistema ou processo real. Um mesmo sistema pode possuir diferentes modelos matemáticos. Nenhum modelo descreve a realidade por completo. Todo modelo é uma simplificação: ele escolhe quais variáveis representar, quais hipóteses assumir e quais efeitos desprezar, sempre em função da pergunta que se quer responder. Um exemplo comum na engenharia elétrica é o resistor: em baixas frequências ele é bem descrito apenas pela Lei de Ohm, $v = Ri$, mas em altas frequências passa a ser necessário incluir a indutância e a capacitância parasitas. Nenhum dos dois modelos está errado; cada um é válido em uma faixa de condições e com a precisão adequada ao problema. Da mesma forma, um pêndulo pode ser modelado como ideal ou amortecido, dependendo de a dissipação de energia ser relevante para a análise, ou ainda linearizado para pequenas oscilações.
-
+	
 	O cérebro humano é composto por bilhões de neurônios, cada um com dinâmica própria, acoplados entre si por meio de sinapses. Se considerarmos o cérebro como um sistema dinâmico veremos que não existe um modelo completo para ele. A principal ferramenta que temos para observar o comportamento do sistema cérebro é o EEG, e este mede apenas a atividade elétrica combinada de grandes populações de neurônios em poucos pontos do couro cabeludo. Em outras palavras, o EEG é limitado demais para representar com fidelidade a dinâmica do cérebro. 
 	
 	Na literatura há diversas abordagens de como detectar crises epilépticas a partir da leitura de sinais de EEG \cite{acharya2013automated}. Cada abordagem parte, explícita ou implicitamente, de um modelo do que é o cérebro e do que é o sinal de EEG. Esse modelo define o que significa uma crise epiléptica, isto é, o que muda no sistema quando ela acontece e, a partir disso, quais características devem ser extraídas do sinal para detectá-la.
-
+	
 	[citar referências para a discussão sobre modelos]
-
+	
 	Ter diferentes modelos para o mesmo sistema é útil por alguns motivos:
 	\begin{itemize}
 		\item Cada modelo evidencia um aspecto diferente do mesmo fenômeno. Uma crise pode aparecer como um aumento de amplitude no tempo, como a concentração de energia em uma faixa de frequência ou como uma trajetória mais regular no espaço de fase. Um aspecto difícil de observar sob um modelo pode ser evidente sob outro;
@@ -219,9 +219,9 @@
 		\item A escolha do modelo é uma hipótese de trabalho, e não uma afirmação sobre a natureza do cérebro. Comparar o desempenho de classificadores construídos sobre modelos diferentes é uma forma empírica de descobrir qual aspecto do sinal melhor separa os regimes com e sem crise;
 		\item Os modelos diferem em custo computacional e em interpretabilidade. Características do domínio do tempo são baratas de calcular, o que é relevante para os dispositivos vestíveis, enquanto as características de caos exigem a reconstrução do espaço de fase e buscas de vizinhos mais próximos. No outro extremo, o aprendizado profundo dispensa a escolha explícita de um modelo, mas em troca perde a interpretação física do que a rede aprendeu.
 	\end{itemize}
-
+	
 	A Tabela~\ref{tab:modelos_cerebro} resume as principais abordagens encontradas na literatura a partir de três perguntas: o que se assume que o cérebro é, o que caracteriza uma crise sob essa hipótese e quais características são extraídas do sinal. As quatro primeiras linhas correspondem aos domínios de extração da Tabela~\ref{tab:comparacao_algoritmos} (a abordagem de caos corresponde ao domínio não linear), e a última corresponde ao aprendizado profundo, que não utiliza extração manual de características.
-
+	
 	\begin{table}[H]
 		\centering
 		\caption{Modelo do cérebro assumido por cada abordagem de detecção de crises epilépticas, o que caracteriza uma crise sob esse modelo e as características extraídas do sinal.}
@@ -245,29 +245,29 @@
 			\bottomrule
 		\end{tabular}
 	\end{table}
-
+	
 	[Verificar se o artigo atrelado ao CHB-MIT \cite{shoeb2009application} usa características de frequência ou de tempo-frequência]
-
+	
 	O foco deste trabalho é a abordagem de caos, que corresponde à primeira linha da Tabela~\ref{tab:modelos_cerebro}. Por conta disso, a presente seção está organizada em três partes. Na Seção~\ref{subsec:teoria_base}, apresenta-se a teoria base de sistemas dinâmicos e caos necessária para o restante do trabalho. Na Seção~\ref{subsec:logistico}, aplicam-se esses conceitos ao mapa logístico, que é um sistema caótico clássico, simples e muito utilizado para introdução à Teoria do Caos. Na Seção~\ref{subsec:caos_eeg}, transpõe-se o raciocínio para os sinais de EEG, direcionando a discussão ao problema de detecção de crises epilépticas.
-
+	
 	\subsection{Teoria Base}
 	\label{subsec:teoria_base}
 	\noindent
-
+	
 	A Teoria do Caos é útil ao estudar a dinâmica do cérebro pois as suas ferramentas extraem informações qualitativas sobre a dinâmica de um sistema (se ele converge para um ponto fixo, se é periódico ou se é caótico) sem que seja necessário resolver as equações que o governam. Para detectar uma crise epiléptica não é preciso prever o valor exato da tensão medida em cada eletrodo; basta identificar em qual regime o cérebro se encontra. Estudos que aplicam ferramentas de sistemas dinâmicos ao EEG indicam que, durante uma crise epiléptica, o sinal se torna mais regular e periódico do que na ausência de crises, o que se reflete, por exemplo, na redução do expoente de Lyapunov durante a crise \cite{iasemidis1990phase} e na perda de complexidade da atividade cerebral nos períodos que a antecedem \cite{lehnertz1998can}. Se a hipótese de que a crise torna a atividade cerebral mais regular estiver correta, a trajetória do sistema se aproxima de uma trajetória periódica. Como as equações que governam o cérebro não são conhecidas, essa trajetória precisa ser reconstruída a partir do próprio sinal de EEG.
-
+	
 	A Teoria do Caos também é aplicada ao processamento de sinais biológicos em outros contextos além da detecção de crises epilépticas. Por exemplo, o coração é outro órgão cuja atividade elétrica é registrada por eletrodos na superfície do corpo, por meio do eletrocardiograma (ECG), e cujas doenças, como as arritmias, se manifestam como alterações do ritmo, isto é, da dinâmica do sistema. Na referência \cite{aboghazalah2024arrhythmia} estudou-se a detecção de arritmias combinando diferentes representações de um mesmo paciente: o sinal de ECG digitalizado, características extraídas do complexo QRS, dados clínicos do paciente e a aplicação de Teoria do Caos sobre as características do ECG combinadas aos dados clínicos, descrita pelos autores a partir do expoente de Lyapunov e da imersão por atrasos. Os autores relatam que essa última etapa resultou na maior acurácia entre os experimentos realizados. O trabalho ilustra, em outro sinal bioelétrico, dois pontos discutidos nesta seção: representações diferentes de um mesmo sistema podem ser complementares, e ferramentas da Teoria do Caos podem ser usadas para extrair características para algoritmos de aprendizado de máquina.
 	
 	\subsubsection{Sistemas Dinâmicos}
 	\noindent
 	Um sistema dinâmico é um modelo matemático usado para representar sistemas físicos que evoluem ao longo do tempo. O \textbf{estado} é um vetor $\mathbf{v} \in \mathbb{R}^n$ que reúne todas as variáveis necessárias para determinar a evolução futura do sistema, e o conjunto de todos os estados possíveis é chamado de \textbf{espaço de estados} \cite{strogatz2015nonlinear, alligood1996chaos}.
-
+	
 	Um sistema dinâmico discreto é definido por um mapa (função) $f$ e pela iteração
 	\begin{equation}
 		\mathbf{v}(k+1) = f\big[\mathbf{v}(k)\big]
 	\end{equation}
 	O primeiro ponto do processo iterativo, $\mathbf{v}(0)$, é chamado de ``ponto inicial'' ou ``condição inicial''. A sequência de estados $\{\mathbf{v}(0), \mathbf{v}(1), \mathbf{v}(2), \dots\}$ e o ``desenho'' formado pela união de todos esses pontos é a chamada \textbf{órbita}.
-
+	
 	Um sistema dinâmico contínuo é definido por um campo vetorial  $F$  (análogo do mapa em tempo discreto) e por um sistema de equações diferenciais (análogo à iteração).
 	\begin{equation}
 		\frac{d\mathbf{v}(t)}{dt} = F\big[\mathbf{v}(t)\big],
@@ -277,23 +277,23 @@
 	Em ambos os casos o sistema é \textbf{determinístico}: a mesma condição inicial sempre produz a mesma órbita ou trajetória. 
 	
 	Vamos analisar o pêndulo simples como um sistema dinâmico, conforme ilustrado na Figura~\ref{fig:pendulo_diagrama}. O estado é composto pelo ângulo $\theta$ de deslocamento do pêndulo e por sua velocidade angular $\dot{\theta}$, ou seja, $\mathbf{v}(t) = \begin{bmatrix} \theta(t) & \dot{\theta}(t) \end{bmatrix}^{\mathrm{T}}$, e todas as possíveis combinações de ângulo e velocidade formam o espaço de estados. A posição de onde se solta o pêndulo e sua velocidade no instante inicial definem a condição inicial.
-
+	
 	\begin{figure}[H]
 		\centering
 		\includegraphics[width=0.2\textwidth]{"pendulo_diagrama"}
 		\caption{Diagrama de forças de um pêndulo simples. Fonte: [colocar fonte].}
 		\label{fig:pendulo_diagrama}
 	\end{figure}
-
+	
 	Na aproximação de pequenos ângulos ($\operatorname{sen}\theta \approx \theta$), o pêndulo amortecido pode ser descrito por
 	\begin{equation}
 		\ddot{\theta} = -\left(\frac{g}{L}\right)\theta - b\dot{\theta},
 		\label{eq:pendulo}
 	\end{equation}
 	em que $g$ é a aceleração da gravidade, $L$ é o comprimento do pêndulo e $b$ é a constante de amortecimento do movimento. Na Figura~\ref{fig:pendulo_ideal}, apresenta-se a trajetória obtida considerando-se a condição inicial $\mathbf{v}(0) = \begin{bmatrix} 1 & 0 \end{bmatrix}^{\mathrm{T}}$ e $b = 0$, o que corresponde a um pêndulo ideal, sem dissipação de energia. Por sua vez, na Figura~\ref{fig:pendulo_amortecido}, apresenta-se a trajetória correspondente à mesma condição inicial, mas com $b = 0{,}67\ \mathrm{s}^{-1}$. Nas duas figuras, foram usados $g = 9{,}81\ \mathrm{m/s^2}$ e $L = 1\ \mathrm{m}$, e a velocidade foi normalizada pela frequência natural $\omega_0 = \sqrt{g/L}$.
-
+	
 	Nota-se que, na Figura~\ref{fig:pendulo_ideal}, a trajetória corresponde a uma circunferência devido à ausência de dissipação de energia: o pêndulo oscila indefinidamente com a mesma amplitude e o estado retorna periodicamente à condição inicial. Já na Figura~\ref{fig:pendulo_amortecido}, a trajetória se assemelha a uma espiral, pois a cada oscilação parte da energia é dissipada e a amplitude diminui, até que o pêndulo pare na posição de equilíbrio $\mathbf{v} = \begin{bmatrix} 0 & 0 \end{bmatrix}^{\mathrm{T}}$, que corresponde à origem do espaço de estados.
-
+	
 	\begin{figure}[htbp]
 		\centering
 		\begin{minipage}[t]{0.48\textwidth}
@@ -310,7 +310,7 @@
 			\label{fig:pendulo_amortecido}
 		\end{minipage}
 	\end{figure}
-
+	
 	\subsubsection{Pontos Fixos, Estabilidade e Atratores}
 	\noindent
 	
@@ -319,10 +319,10 @@
 		e(k+1) \approx f'(v^*)\, e(k) \quad \Rightarrow \quad e(k) \approx \big[f'(v^*)\big]^k e(0).
 	\end{equation}
 	Assim, se $|f'(v^*)| < 1$ a perturbação decai e o ponto fixo é \textbf{estável} (atrai as órbitas vizinhas); se $|f'(v^*)| > 1$ a perturbação cresce e o ponto fixo é \textbf{instável}. O caso $|f'(v^*)| = 1$ é marginal e não pode ser decidido apenas pela linearização. Em $\mathbb{R}^n$, o papel de $f'(v^*)$ é desempenhado pelos autovalores da matriz Jacobiana de $f$ em $\mathbf{v}^*$, e a condição de estabilidade é que todos tenham módulo menor que 1 \cite{alligood1996chaos}. De forma análoga, uma \textbf{órbita periódica de período $p$} é formada por pontos que satisfazem $f^p(\mathbf{v}) = \mathbf{v}$, em que $f^p$ denota $p$ aplicações sucessivas de $f$, e sua estabilidade é determinada pela Jacobiana de $f^p$.
-
+	
 	A estabilidade é uma propriedade \emph{local}: ela garante a convergência apenas para condições iniciais suficientemente próximas de $\mathbf{v}^*$. O conjunto de todas as condições iniciais cujas órbitas convergem para o ponto fixo é chamado de \textbf{bacia de atração} \cite{strogatz2015nonlinear}.
-
-	Os conceitos de sistemas dinâmicos possuem paralelos com processamento digital de sinais. Um filtro IIR de primeira ordem sem entrada,
+	
+	Os conceitos de sistemas dinâmicos possuem paralelos com processamento digital de sinais. Um filtro de resposta ao impulso infinita (IIR, do inglês \textit{Infinite Impulse Response}) de primeira ordem sem entrada,
 	\begin{equation}
 		y[n] = a\, y[n-1],
 	\end{equation}
@@ -351,7 +351,7 @@
 	Os tipos mais comuns de atratores são: o ponto fixo estável; o ciclo limite (órbita periódica estável); o toro (movimento quase periódico); e o \textbf{atrator estranho}, que possui estrutura fractal e está associado ao caos \cite{strogatz2015nonlinear}. Um mesmo sistema pode possuir vários atratores coexistentes, cada um com sua própria bacia, e a fronteira entre bacias pode ser, ela mesma, bastante complexa.
 	
 	Diz-se que um sistema é \textbf{caótico} quando apresenta, simultaneamente: (i) dinâmica determinística; (ii) trajetórias limitadas; (iii) comportamento aperiódico de longo prazo; e (iv) \textbf{sensibilidade às condições iniciais}, isto é, trajetórias que começam próximas se afastam exponencialmente com o tempo \cite{strogatz2015nonlinear}. O atrator estranho é justamente o conjunto onde essas propriedades coexistem: as trajetórias permanecem confinadas (ii), mas nunca se repetem (iii) e divergem localmente entre si (iv). A sensibilidade às condições iniciais é o que torna o comportamento de longo prazo imprevisível na prática, mesmo sendo o sistema determinístico. As ferramentas descritas a seguir (expoente de Lyapunov e seção de Poincaré) são formas de identificar e quantificar o tipo de atrator em que um sistema se encontra.
-
+	
 	\subsubsection{Expoente de Lyapunov}
 	\label{subsubsec:lyapunov}
 	\noindent
@@ -364,9 +364,9 @@
 		\lambda = \lim_{N \to \infty} \frac{1}{N} \sum_{k=0}^{N-1} \ln \big| f'\big[v(k)\big] \big|.
 	\end{equation}
 	Se a órbita converge para um ponto fixo $v^*$, tem-se $\lambda = \ln|f'(v^*)|$, que é negativo quando $|f'(v^*)| < 1$. Essa condição é o critério de estabilidade (e, no caso do filtro IIR, o critério do polo dentro do círculo unitário).
-
+	
 	Um sistema em $\mathbb{R}^n$ possui $n$ expoentes de Lyapunov, um para cada direção do espaço de fase, e o comportamento de longo prazo é dominado pelo \textbf{maior expoente de Lyapunov} (do inglês \textit{Largest Lyapunov Exponent} - LLE), denotado $\lambda_1$. Um LLE $\lambda_1 < 0$ corresponde a órbitas periódicas estáveis ou que convergem para um ponto fixo, ao passo que $\lambda_1 > 0$ está associado a uma dinâmica caótica.
-
+	
 	Na prática, muitas vezes não se conhece o mapa $f$ explicitamente e se tem acesso apenas a medidas ruidosas de uma série temporal. Para esse caso, Rosenstein \cite{rosenstein1993practical} propôs um método para estimar o maior expoente de Lyapunov a partir de observações da evolução temporal de uma das variáveis do sistema. Primeiro reconstrói-se o espaço de fase; depois, para cada ponto $\mathbf{v}_j$ da trajetória reconstruída, encontra-se o vizinho mais próximo $\mathbf{v}_{\hat{j}}$, exigindo que estejam suficientemente separados no tempo para não pertencerem ao mesmo trecho da trajetória:
 	\begin{equation}
 		d_j(0) = \min_{\hat{j}} \big\| \mathbf{v}_j - \mathbf{v}_{\hat{j}} \big\|, \qquad |j - \hat{j}| > \text{período médio}.
@@ -376,34 +376,34 @@
 		s(i) = \frac{1}{\Delta t} \big\langle \ln d_j(i) \big\rangle_j
 	\end{equation}
 	cresce linearmente com $i$ em uma região inicial, e $\lambda_1$ é estimado como a inclinação dessa reta.
-
+	
 	\subsubsection{Reconstrução do Espaço de Fase - Teorema de Takens}
 	\label{subsubsec:takens}
 	\noindent
-
+	
 	A única grandeza medida e utilizada nos estudos deste trabalho é a evolução dos sinais elétricos coletados por cada eletrodo. A variação da tensão ao longo do tempo representa apenas uma dimensão do sistema de ordem maior, que é o cérebro. Porém, as ferramentas anteriores operam sobre o espaço de fase completo.
-
+	
 	A dinâmica do cérebro é estimada utilizando o Teorema de Takens, que afirma que é possível reconstruir o espaço de fase de um sistema dinâmico a partir de uma única série temporal de observações \cite{takens1981detecting}. Denota-se por $x(t)$ essa série observada, que, no contexto deste trabalho, é a tensão medida em um canal de EEG. Note que $x(t)$ é uma grandeza escalar medida, e não o estado do sistema, que continua sendo denotado por $\mathbf{v}$.
-
+	
 	A intuição por trás do teorema é que, em um sistema determinístico, as variáveis estão acopladas: a evolução histórica de uma variável medida carrega também informações sobre as variáveis não medidas. Tomando como exemplo um pêndulo simples, o estado é $\mathbf{v}(t) = \begin{bmatrix} \theta(t) & \dot{\theta}(t) \end{bmatrix}^{\mathrm{T}}$. Se observarmos apenas o ângulo $\theta$ ao longo do tempo, é possível recuperar a velocidade em um determinado instante a partir de duas posições consecutivas (diferença finita) e, assim, recuperar o estado inteiro. O teorema de Takens generaliza essa ideia: em vez de derivadas, utilizam-se cópias atrasadas do sinal como coordenadas,
 	\begin{equation}
 		\mathbf{v}(t) = \begin{bmatrix} x(t) & x(t + \tau) & \cdots & x\big(t + (d - 1)\tau\big) \end{bmatrix}^{\mathrm{T}},
 	\end{equation}
 	em que $d$ é a \textbf{dimensão de imersão} e $\tau$ é o \textbf{atraso}.
-
+	
 	Na literatura, $\tau$ costuma ser escolhido pelo primeiro mínimo da informação mútua do sinal \cite{fraser1986independent} (ou pelo primeiro cruzamento por zero da autocorrelação), e $d$ pelo método dos falsos vizinhos mais próximos \cite{kennel1992determining}. Neste trabalho, a dimensão de imersão é $d = 5$ e o atraso é $\tau = 6$ amostras (aproximadamente 23\,ms a 256\,Hz de frequência de amostragem), seguindo os valores de \cite{zabihi2015analysis}.
-
+	
 	[Colocar em discussão a possibilidade de trocar esses parâmetros, por exemplo estimando $\tau$ e $d$ por informação mútua e falsos vizinhos mais próximos nos sinais do CHB-MIT].
-
+	
 	É importante observar que as garantias do teorema de Takens valem para um sistema determinístico, de dimensão finita, observado sem ruído e por tempo suficientemente longo \cite{takens1981detecting, sauer1991embedology}. O EEG não satisfaz rigorosamente nenhuma dessas condições. Por isso, neste trabalho, a reconstrução não é usada para afirmar que o cérebro \emph{é} um sistema caótico de baixa dimensão, mas como uma hipótese de modelagem: o espaço reconstruído é uma representação do sinal da qual se extraem características, e a validade dessa representação é avaliada empiricamente pelo desempenho do classificador em distinguir os regimes com e sem crise.
-
+	
 	\subsubsection{Seção de Poincaré}
 	\label{subsubsec:poincare}
 	\noindent
 	A seção de Poincaré é uma ferramenta usada em Teoria do Caos para estudar trajetórias de sistemas dinâmicos contínuos. A seção é uma hipersuperfície $\Sigma$ (por exemplo, um hiperplano) transversal à trajetória em estudo. Registram-se os pontos em que a trajetória cruza $\Sigma$ em um mesmo sentido, o que define o \textbf{mapa de Poincaré} $P: \Sigma \to \Sigma$, que leva cada cruzamento ao cruzamento seguinte. Essa construção transforma um fluxo contínuo em $\mathbb{R}^n$ em um mapa discreto em $\mathbb{R}^{n-1}$, reduzindo a dimensão do problema e permitindo aplicar as ferramentas de mapas descritas anteriormente. Por exemplo, um ponto fixo do mapa de Poincaré corresponde a uma órbita periódica do fluxo.
-
+	
 	O desenho formado pelos pontos de intersecção entre a seção e a trajetória fornece informações sobre a natureza da órbita. Há quatro casos típicos, resumidos na Tabela~\ref{tab:poincare_regimes}, que podem ser entendidos a partir da forma como a trajetória volta a cruzar a seção \cite{strogatz2015nonlinear}. Em uma órbita periódica simples (ciclo limite), a trajetória se fecha sobre si mesma após uma volta e, portanto, cruza a seção sempre no mesmo ponto, que é um ponto fixo do mapa de Poincaré. Em uma órbita de período $k$, a trajetória só se fecha após $k$ voltas, cruzando a seção em $k$ pontos distintos que são visitados ciclicamente. No movimento quase periódico, a trajetória resulta da composição de oscilações com frequências incomensuráveis e se enrola sobre a superfície de um toro sem nunca se fechar; os cruzamentos não se repetem, mas preenchem progressivamente uma curva fechada, que é a interseção do toro com a seção. Por fim, em um regime caótico a trajetória não se repete nem fica restrita a uma curva simples, e os cruzamentos formam uma nuvem de pontos espalhados, frequentemente com estrutura fractal, que reflete a geometria do atrator estranho.
-
+	
 	\begin{table}[htbp]
 		\centering
 		\caption{Relação entre o conjunto de interseções da Seção de Poincaré e o respectivo regime dinâmico do sistema.}
@@ -419,7 +419,7 @@
 			\bottomrule
 		\end{tabular}
 	\end{table}
-
+	
 	\subsection{Exemplo de Aplicação: Mapa Logístico}
 	\label{subsec:logistico}
 	\noindent
@@ -428,35 +428,35 @@
 		x(k+1) = f\big[x(k)\big] = r\, x(k)\big[1 - x(k)\big], \qquad x \in [0, 1], \; r \in [0, 4],
 	\end{equation}
 	em que $x(k)$ representa a população normalizada na geração $k$ e $r$ é a taxa de crescimento. Neste exemplo, o estado é escalar e coincide com a variável observada; por isso, ele é denotado por $x$, seguindo a notação usual da literatura. Apesar de ser um mapa unidimensional e determinado por uma única equação quadrática, ele percorre todos os regimes descritos na teoria base apenas variando o parâmetro $r$.
-
+	
 	Os pontos fixos do mapa são as soluções de $x = r x(1 - x)$, isto é, $x = 0$ e $x = 1 - 1/r$. Como $f'(x) = r(1 - 2x)$, tem-se $f'(0) = r$ e $f'(1 - 1/r) = 2 - r$. Pelo critério $|f'(x)| < 1$, a origem é estável para $r < 1$ e o ponto fixo não trivial é estável para $1 < r < 3$. Como o mapa logístico já é um sistema discreto, ele desempenha o mesmo papel que o mapa de Poincaré de um fluxo contínuo: cada iteração corresponde a um ``cruzamento''. Assim, o conjunto de valores visitados após o transitório pode ser interpretado diretamente pela Tabela~\ref{tab:poincare_regimes}. A seguir, analisam-se três valores de $r$, cada um associado a um regime dinâmico diferente.
-
+	
 	\subsubsection{Ponto fixo estável ($r = 2{,}8$)}
 	\noindent
 	Para $r = 2{,}8$, qualquer condição inicial em $(0, 1)$ converge para o ponto fixo $x^* = 1 - 1/2{,}8 \approx 0{,}643$, e o conjunto de valores visitados após o transitório é um único ponto. Duas órbitas que partem de condições iniciais muito próximas, como $x(0) = 0{,}2$ e $x(0) = 0{,}2 + 10^{-7}$, convergem para o mesmo ponto fixo, e a diferença entre elas desaparece. Aplicando a definição do expoente de Lyapunov para mapas unidimensionais, obtém-se $\lambda = \ln|f'(x^*)| = \ln|2 - 2{,}8| = \ln 0{,}8 \approx -0{,}22 < 0$.
-
+	
 	\subsubsection{Órbita periódica ($r = 3{,}2$)}
 	\noindent
 	Em $r = 3$ tem-se $f'(x^*) = -1$, o ponto fixo não trivial perde estabilidade e surge uma órbita estável de período 2. Para $r = 3{,}2$, a órbita alterna entre $x_1 \approx 0{,}513$ e $x_2 \approx 0{,}799$, e o conjunto de valores visitados após o transitório é formado por esses dois pontos. O expoente de Lyapunov, calculado ao longo dessa órbita, vale $\lambda = \frac{1}{2}\ln\big|f'(x_1) f'(x_2)\big| \approx -0{,}92$, ainda negativo. Aumentando $r$, ocorre uma cascata de duplicações de período ($2, 4, 8, \dots$); para $r = 3{,}5$, por exemplo, a órbita visita quatro pontos. Essa cascata se acumula em $r_\infty \approx 3{,}57$, a partir do qual o mapa passa a apresentar comportamento caótico para a maior parte dos valores de $r$.
-
+	
 	\subsubsection{Caos ($r = 4$)}
 	\noindent
 	Para $r = 4$, a órbita se espalha por todo o intervalo $[0, 1]$ sem nunca se repetir, e os valores visitados formam uma nuvem que preenche o intervalo. Duas órbitas que partem de $x(0) = 0{,}2$ e $x(0) = 0{,}2 + 10^{-7}$ são indistinguíveis nas primeiras iterações, mas a diferença entre elas aproximadamente dobra a cada passo e, após cerca de 20 a 25 iterações, as duas sequências já não têm relação entre si. O expoente de Lyapunov é $\lambda = \ln 2 \approx 0{,}69 > 0$, e a dobra da distância a cada iteração corresponde justamente a $e^{\lambda} = 2$.
-
+	
 	Imagine agora que se observe apenas a sequência $x(k)$ com $r = 4$, sem conhecer a equação. No tempo, ela é visualmente indistinguível de um ruído aleatório uniforme em $[0, 1]$. Ao reconstruir o espaço de fase com $d = 2$ e $\tau = 1$, isto é, desenhando os pares $\big(x(k), x(k+1)\big)$, os pontos do sinal caótico caem todos sobre a parábola $x(k+1) = 4x(k)(1 - x(k))$, revelando a regra determinística que gerou o sinal, enquanto os pontos do ruído aleatório preenchem o quadrado uniformemente. Essa é a ideia central da abordagem não linear: um sinal que parece aleatório do ponto de vista estatístico pode ter uma estrutura determinística que só aparece no espaço de fase reconstruído.
-
+	
 	O sinal do expoente de Lyapunov separa, portanto, os regimes regulares ($\lambda < 0$) do regime caótico ($\lambda > 0$), e o \textbf{diagrama de bifurcação}, que mostra os valores visitados após o transitório em função de $r$, resume essa transição em uma única figura. O ponto central do exemplo é que \textbf{o mesmo sistema}, sob uma mudança de parâmetro, troca de atrator (de um ponto fixo, para órbitas periódicas e então para o caos), e essa troca é visível tanto no conjunto de pontos visitados quanto no expoente de Lyapunov. É exatamente esse tipo de mudança que se busca detectar no EEG.
-
+	
 	[Colocar figuras: (a) \textit{cobweb plot} para $r = 2{,}8$ e $r = 4$; (b) série temporal das duas condições iniciais próximas com $r = 4$; (c) diagrama de bifurcação com o expoente de Lyapunov em função de $r$; (d) pares $(x(k), x(k+1))$ do mapa com $r = 4$ comparados a ruído uniforme].
-
+	
 	\subsection{Aplicação em EEG}
 	\label{subsec:caos_eeg}
 	\noindent
-
+	
 	Um sinal amostrado de um sistema contínuo, como o EEG, pode ser visto como a observação de um fluxo em instantes discretos. Nesse contexto, o cérebro pode ser modelado como um sistema dinâmico não linear que opera em pelo menos dois regimes: ictal (durante a crise) e interictal (entre crises) \cite{iasemidis1990phase, lehnertz1998can}. O termo ``regime'' é usado para não causar confusão com o termo ``estado'' de sistemas dinâmicos. Um estado é um único ponto do espaço de fase, e o cérebro passa por inúmeros estados dependendo dos estímulos e das respostas de cada neurônio. O que muda numa crise epiléptica é o \textbf{atrator} ao qual a trajetória está confinada, de forma análoga à mudança do parâmetro $r$ no mapa logístico.
-
+	
 	O exame de EEG atua como uma projeção desse sistema de muitas dimensões. Cada eletrodo mede uma atividade elétrica que é, na verdade, a superposição da atividade de milhões de neurônios da região da cabeça onde o eletrodo está posicionado. Diferente do mapa logístico, em que a variável observada é o próprio estado, no EEG observa-se apenas uma projeção de um sistema de dimensão muito maior, e por isso a reconstrução de Takens com $d > 2$ é necessária. A hipótese de diversos trabalhos da literatura \cite{iasemidis1990phase, lehnertz1998can, zabihi2015analysis} é de que, durante uma crise epiléptica, grandes populações de neurônios passam a disparar de forma sincronizada, e o cérebro se torna um sistema com atividade mais regular, cíclica e ``menos caótica''. A hipótese é de que há uma \emph{diminuição} de $\lambda_1$ em relação ao regime interictal, ainda que ele não necessariamente se torne negativo.
-
+	
 	Os métodos estatísticos tradicionais analisam o EEG como um sinal estocástico e procuram mudanças na distribuição das amostras, no conteúdo espectral ou na energia em bandas de frequência. Os métodos não lineares, por sua vez, reconstroem o espaço de fase do sinal e procuram mudanças na geometria da trajetória reconstruída. Neste trabalho a cadeia de processamento aplica ao EEG as ferramentas da teoria base:
 	\begin{enumerate}
 		\item Cada canal de EEG é dividido em janelas de 1 segundo (256 amostras), e cada janela faz o papel da série observada $x(t)$;
@@ -465,15 +465,15 @@
 		\item Os pontos de intersecção entre a trajetória e a seção são resumidos por estatísticas (amplitude, quantil, amplitude interquartil, entropia, valor quadrático médio --- RMS, do inglês \textit{Root Mean Square} ---, coeficiente de variação e energia);
 		\item Essas características alimentam um classificador de Máquina de Vetores de Suporte (SVM, do inglês \textit{Support Vector Machine}), que decide se a janela pertence ao regime ictal ou interictal.
 	\end{enumerate}
-
+	
 	O resultado esperado é que em um regime mais regular (ictal) as intersecções tendem a se concentrar em poucas regiões da seção, enquanto no regime interictal elas se espalham de forma mais difusa. As características estatísticas extraídas das intersecções medem justamente esse grau de concentração ou dispersão. Essas características não constituem uma prova de caos ou de periodicidade no sentido matematicamente rigoroso; elas são uma descrição da geometria da trajetória reconstruída, cuja utilidade é avaliada pela capacidade de separar os dois regimes.
-
+	
 	[Colocar figura: trajetória reconstruída e seção de Poincaré de uma janela interictal e de uma janela ictal de um mesmo paciente do CHB-MIT].
-
+	
 	\section{Complemento do Modelo Matemático - Outras teorias além de Caos}
 	\label{sec:other_theories}
 	\noindent
-
+	
 	Teoria do Caos por si só não é capaz de responder a questão se um sinal de EEG representa ou não uma crise epiléptica. A criação de um algoritmo capaz de detectar crises epilépticas a partir de sinais de EEG requer uma camada de detecção que usará as informações quantitativas extraídas do sistema usando Teoria do Caos para classificar o comportamento do cérebro no momento.
 	Nessa etapa, reduzir a dimensionalidade é importante para tornar o algoritmo de detecção realizável do ponto de vista computacional, e para isso pode-se utilizar uma técnica como o PCA, por exemplo. Após essa etapa, um algoritmo de aprendizado de máquina é alimentado com todas as informações extraídas e ajustadas para determinar se aquele trecho de EEG é ou não uma crise epiléptica. Neste trabalho, o classificador utilizado é a SVM.
 	
@@ -495,44 +495,44 @@
 	[\url{https://en.wikipedia.org/wiki/Support_vector_machine} - Explicação matemática de como implementar]
 	[\url{https://www.geeksforgeeks.org/machine-learning/support-vector-machine-algorithm/}]
 	
-%	Como o treino funciona:
-%	No, it is **not** crossing between patients. Everything inside `svm_training.py` and `diagnose_svm.py` happens **within a single patient's own training set (`X_train`, `y_train`)**.
-%	
-%	---
-%	
-%	### 1. What Are the 3 Folds?
-%	
-%	The 3 folds are **3 equal-sized subsets of the 1-second EEG windows from the first half (`X_train`) of that specific patient**.
-%	
-%	Because seizures are much rarer than background windows, `stratified_kfold_indices` builds those 3 folds by:
-%	
-%	1. Taking all seizure window indices (`y_train == 1`) in that patient's training half, shuffling them, and splitting them into 3 roughly equal chunks (`pos_folds[0]`, `pos_folds[1]`, `pos_folds[2]`).
-%	2. Taking all background window indices (`y_train == 0`) in that patient's training half, shuffling them, and splitting them into 3 roughly equal chunks (`neg_folds[0]`, `neg_folds[1]`, `neg_folds[2]`).
-%	3. Pairing `pos_folds[k]` + `neg_folds[k]` so each of the 3 folds has the same seizure-to-background ratio.
-%	
-%	
-%	
-%	---
-%	
-%	### 2. What Is "Crossing" Between What?
-%	
-%	For each candidate value of `C` in `C_grid`, the cross-validation loop rotates which fold acts as the mini-test (validation) fold while training on the other two—**all using windows from the same patient**:
-%	
-%	* **Round 1:** Trains on **Folds 2 + 3**, evaluates sensitivity on **Fold 1**
-%	* **Round 2:** Trains on **Folds 1 + 3**, evaluates sensitivity on **Fold 2**
-%	* **Round 3:** Trains on **Folds 1 + 2**, evaluates sensitivity on **Fold 3**
-%	
-%	
-%	
-%	Those 3 validation sensitivity scores are averaged to decide which `C` works best for that patient. Then, all 3 folds are recombined (`X_train_scaled`) to train the final SVM for that patient, which is finally tested on that same patient's second half (`X_test_scaled`).
-%	
-%	(Note: Testing one patient's trained model on **other** patients is a separate experiment—the `inter_patient_validation.py` script mentioned in your `main_pipeline.py` comments and notes.)
-
+	%	Como o treino funciona:
+	%	No, it is **not** crossing between patients. Everything inside `svm_training.py` and `diagnose_svm.py` happens **within a single patient's own training set (`X_train`, `y_train`)**.
+	%	
+	%	---
+	%	
+	%	### 1. What Are the 3 Folds?
+	%	
+	%	The 3 folds are **3 equal-sized subsets of the 1-second EEG windows from the first half (`X_train`) of that specific patient**.
+	%	
+	%	Because seizures are much rarer than background windows, `stratified_kfold_indices` builds those 3 folds by:
+	%	
+	%	1. Taking all seizure window indices (`y_train == 1`) in that patient's training half, shuffling them, and splitting them into 3 roughly equal chunks (`pos_folds[0]`, `pos_folds[1]`, `pos_folds[2]`).
+	%	2. Taking all background window indices (`y_train == 0`) in that patient's training half, shuffling them, and splitting them into 3 roughly equal chunks (`neg_folds[0]`, `neg_folds[1]`, `neg_folds[2]`).
+	%	3. Pairing `pos_folds[k]` + `neg_folds[k]` so each of the 3 folds has the same seizure-to-background ratio.
+	%	
+	%	
+	%	
+	%	---
+	%	
+	%	### 2. What Is "Crossing" Between What?
+	%	
+	%	For each candidate value of `C` in `C_grid`, the cross-validation loop rotates which fold acts as the mini-test (validation) fold while training on the other two—**all using windows from the same patient**:
+	%	
+	%	* **Round 1:** Trains on **Folds 2 + 3**, evaluates sensitivity on **Fold 1**
+	%	* **Round 2:** Trains on **Folds 1 + 3**, evaluates sensitivity on **Fold 2**
+	%	* **Round 3:** Trains on **Folds 1 + 2**, evaluates sensitivity on **Fold 3**
+	%	
+	%	
+	%	
+	%	Those 3 validation sensitivity scores are averaged to decide which `C` works best for that patient. Then, all 3 folds are recombined (`X_train_scaled`) to train the final SVM for that patient, which is finally tested on that same patient's second half (`X_test_scaled`).
+	%	
+	%	(Note: Testing one patient's trained model on **other** patients is a separate experiment—the `inter_patient_validation.py` script mentioned in your `main_pipeline.py` comments and notes.)
+	
 	\section{Métricas de Desempenho}
 	\label{sec:metricas}
 	\noindent
 	Não há consenso na literatura sobre quais devem ser as métricas de qualidade de um algoritmo de detecção de crises epilépticas. A seguir, apresentam-se algumas das mais utilizadas. Nas expressões, $TP$, $TN$, $FP$ e $FN$ denotam, respectivamente, o número de verdadeiros positivos, verdadeiros negativos, falsos positivos e falsos negativos, considerando-se a crise como a classe positiva.
-
+	
 	[referencia geral de métricas]
 	\subsubsection*{Acurácia (\textit{Accuracy})}
 	\noindent
@@ -541,32 +541,32 @@
 	\begin{equation}
 		Acc = \frac{TP + TN}{TP + TN + FP + FN} \times 100\%. 
 	\end{equation}
-
+	
 	\subsection{Sensibilidade (\textit{Sensitivity})}
 	\noindent
 	Mede a capacidade do sistema de detectar corretamente os eventos de crise epiléptica (verdadeiros positivos), isto é, a capacidade de não deixar uma anomalia passar despercebida.
 	\begin{equation}
 		Sens = \frac{TP}{TP + FN} \times 100
 	\end{equation}
-
+	
 	\subsection{Especificidade (\textit{Specificity})}
 	\noindent
 	Mede a capacidade do sistema de detectar corretamente os eventos que não são crises (verdadeiros negativos). É um parâmetro quantitativo da capacidade do sistema de reconhecer um comportamento normal e não gerar alarmes falsos.
 	\begin{equation}
 		\text{Especificidade} = \frac{TN}{TN + FP} \times 100
 	\end{equation}
-
+	
 	Uma falha comum em sistemas de detecção de anomalias é o detector acusar que toda janela de análise é uma anomalia. Isso leva a casos em que a sensibilidade vai para 100\% porém a especificidade cai para 0\%.
-
+	
 	\subsection{Valor Preditivo Positivo (\textit{Precision})}
 	\noindent
 	Indica a proporção de eventos identificados como crise que realmente eram crises epilépticas. Essa métrica responde à pergunta ``Se o sistema disse que tal momento é uma crise, o quão confiável é essa afirmação?''.
 	\begin{equation}
 		\text{Valor Preditivo Positivo} = \frac{TP}{TP + FP} \times 100
 	\end{equation}
-
+	
 	Na revisão da literatura nota-se que cada estudo citado escolhe relatar as métricas que melhor validam seus resultados de pesquisa. Essa escolha está associada ao objetivo do estudo (por exemplo, criar um alarme rápido ou um diagnóstico preciso) e não a uma exigência inerente à matemática do classificador escolhido.
-
+	
 	\section{Resultados}
 	\label{sec:resultados}
 	TODO
@@ -581,4 +581,5 @@
 	\bibliographystyle{unsrturl} 
 	\bibliography{referencias_epilepsia}
 	
-\end{document}          
+\end{document}
+```[cite: 5, 7]
