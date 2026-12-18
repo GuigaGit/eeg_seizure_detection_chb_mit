@@ -594,7 +594,7 @@ def _mean_over_folds(fold_histories, key):
 
 
 def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_path, xscale='log',
-                      best_epoch=None):
+                      best_epoch=None, zoom=False):
     """
     Saves one 2x3 figure with the score evolution EPOCH BY EPOCH (the
     epoch-wise counterpart of the per-C validation curve).
@@ -628,6 +628,10 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
         best_epoch: early-stopping epoch chosen by CV (`select_best_epoch`);
             drawn as a vertical dashed line on panels D, E and F. None = no
             early stopping, no line.
+        zoom: False (default) = fixed y-axis (scores in [0, 1], loss
+            autoscaled), so figures of different models/patients are directly
+            comparable. True = each panel's y-axis fitted to its own data
+            with a small margin, to see small differences between lines.
     """
     colors = plt.cm.viridis(np.linspace(0, 0.9, len(C_grid)))
     fig, axes = plt.subplots(2, 3, figsize=(19, 10.5))
@@ -654,12 +658,15 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
             lo, hi = 10 ** lo, 10 ** hi
         ax.set_ylim(lo, hi)
 
-    def style(ax, title, ylabel):
+    def style(ax, title, ylabel, ylim=(-0.03, 1.03)):
         ax.set_title(title, loc='left', fontsize=11)
         ax.set_xlabel('Época')
         ax.set_ylabel(ylabel)
         ax.set_xscale(xscale)
-        zoom_y(ax)
+        if zoom:
+            zoom_y(ax)
+        elif ylim is not None:
+            ax.set_ylim(*ylim)
         ax.grid(True, which='major', ls='--', alpha=0.5)
 
     # --- Row 1: one line per C ---
@@ -701,7 +708,7 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
         loss = np.asarray(final_hist['loss'])
         ax.plot(np.arange(1, len(loss) + 1), loss, color='#444444', lw=1.6, label='Loss - treino (final)')
     ax.set_yscale('log')
-    style(ax, f'E. Loss treino vs validação (CV, C={C_grid[best_idx]})', 'Loss')
+    style(ax, f'E. Loss treino vs validação (CV, C={C_grid[best_idx]})', 'Loss', ylim=None)
 
     # --- F: final model, train vs test ---
     ax = axes[1, 2]
@@ -737,7 +744,7 @@ def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed,
 
 def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 1, 10, 100),
                                    epochs=3000, lr=0.01, n_splits=3, seed=42,
-                                   eval_every=1, epoch_xscale='log',
+                                   eval_every=1, epoch_xscale='log', epoch_zoom=False,
                                    early_stopping=True, patience=None, min_delta=0.0):
     """
     End-to-end training pipeline: for every patient with a saved feature
@@ -790,6 +797,9 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         eval_every: score the models every N epochs for the per-epoch plots
             (1 = every epoch; raise it to speed things up on long runs).
         epoch_xscale: x-axis scale of the per-epoch plots, 'log' or 'linear'.
+        epoch_zoom: False (default) = fixed [0, 1] y-axis on the per-epoch
+            plots (comparable across models, good for the paper); True = zoom
+            each panel's y-axis to its data.
         early_stopping: if True (default), use early stopping on the
             validation loss as described in steps 3-4. False = old behavior,
             every model is the one from the last epoch.
@@ -993,7 +1003,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         plot_epoch_curves(
             patient_id, C_grid, cv_curves, best_idx, final_hist,
             os.path.join(epoch_evolution_dir, f'epoch_curve_{patient_id}.png'),
-            xscale=epoch_xscale, best_epoch=best_epoch,
+            xscale=epoch_xscale, best_epoch=best_epoch, zoom=epoch_zoom,
         )
         
         # Raw numbers, so the epoch plots can be redrawn/customized without retraining.
@@ -1129,6 +1139,12 @@ def parse_args():
         help="Escala do eixo X nos gráficos por época: log ou linear (padrão: log).",
     )
     parser.add_argument(
+        "--epoch-zoom",
+        action="store_true",
+        help="Aplica zoom no eixo Y de cada gráfico por época (A-F), ajustado aos dados "
+             "com uma pequena margem. Padrão: sem zoom (eixo fixo em [0, 1], comparável entre modelos).",
+    )
+    parser.add_argument(
         "--no-early-stopping",
         action="store_true",
         help="Desativa o early stopping: usa o modelo da última época.",
@@ -1160,6 +1176,7 @@ if __name__ == "__main__":
         seed=args.seed,
         eval_every=args.eval_every,
         epoch_xscale=args.epoch_xscale,
+        epoch_zoom=args.epoch_zoom,
         early_stopping=not args.no_early_stopping,
         patience=args.patience,
         min_delta=args.min_delta,
