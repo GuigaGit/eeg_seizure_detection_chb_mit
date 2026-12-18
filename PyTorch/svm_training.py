@@ -218,8 +218,109 @@ def _metrics_tensor(scores, y_true):
     spe = tn / n_neg
     return torch.stack([acc, sen, spe])
 
+class EarlyStopping:
+    """
+    Early stopping with "restore best weights": watches a validation loss
+    during training, remembers the weights of the epoch where that loss was
+    lowest, and puts those weights back in the model at the end. The model
+    returned is then the BEST one seen during training, not simply the one
+    from the last epoch (which may already be overfitting, or sitting on a
+    worse point of an oscillation).
+
+    Optionally (`patience`) it also tells the training loop to stop once the
+    loss has not improved for `patience` evaluations in a row, saving time.
+
+    Usage (inside a training loop, after each evaluation):
+        stopper = EarlyStopping(monitor='val', patience=200)
+        ...
+        if stopper.step(epoch + 1, val_loss, model):
+            break
+        ...
+        stopper.restore_best(model)
+
+    Args:
+        monitor: name of the eval set (a key of `eval_sets` in
+            `train_linear_svm`) whose objective loss is watched, e.g. 'val'.
+            Never point this at the test set: choosing the epoch by the test
+            loss leaks the test set into model selection.
+        patience: number of consecutive evaluations without improvement
+            after which training stops. None = never stop early, just run all
+            epochs and restore the best weights at the end.
+        min_delta: minimum decrease of the loss to count as an improvement
+            (filters out tiny fluctuations, e.g. from the hinge's kink).
+    """
+
+    def __init__(self, monitor='val', patience=None, min_delta=0.0):
+        self.monitor = monitor
+        self.patience = patience
+        self.min_delta = min_delta
+        self.best_loss = float('inf')
+        self.best_epoch = None
+        self.best_state = None
+        self.bad_evals = 0
+        self.stopped_epoch = None
+
+    def step(self, epoch, loss, model):
+        """
+        Records the loss of the current evaluation.
+
+        Args:
+            epoch: 1-based epoch number the loss refers to.
+            loss: monitored loss (Python float) for that epoch.
+            model: the model being trained; its weights are copied when the
+                loss improves.
+
+        Returns:
+            True if training should stop now (patience exhausted), else False.
+        """
+        if loss < self.best_loss - self.min_delta:
+            self.best_loss = loss
+            self.best_epoch = epoch
+            self.best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            self.bad_evals = 0
+            return False
+        self.bad_evals += 1
+        if self.patience is not None and self.bad_evals >= self.patience:
+            self.stopped_epoch = epoch
+            return True
+        return False
+
+    def restore_best(self, model):
+        """Loads the best weights seen so far back into `model` (no-op if none)."""
+        if self.best_state is not None:
+            model.load_state_dict(self.best_state)
+        return model
+
+def select_best_epoch(fold_histories, key='val_loss'):
+    """
+    Picks the early-stopping epoch from cross-validation: the epoch where the
+    fold-MEAN validation loss is lowest. This is what the final model (refit
+    on the full training split, which has no validation set left) uses as
+    its stopping point, so the epoch is chosen without ever looking at the
+    test set.
+
+    Only epochs where every fold still has a value are considered (with
+    `patience`, a fold that stopped early has NaN afterwards), so the choice
+    never rests on a subset of the folds.
+
+    Args:
+        fold_histories: list of history dicts from `train_linear_svm`, all
+            evaluated on the same epoch grid ('eval_epoch').
+        key: history key to minimize (default 'val_loss').
+
+    Returns:
+        Tuple (best_epoch, best_loss): 1-based epoch number and the mean loss
+        there, or (None, nan) if no epoch has values for every fold.
+    """
+    stacked = np.stack([np.asarray(h[key], dtype=float) for h in fold_histories])
+    mean_loss = stacked.mean(axis=0)  # plain mean: NaN wherever any fold is missing
+    if np.all(np.isnan(mean_loss)):
+        return None, float('nan')
+    i = int(np.nanargmin(mean_loss))
+    return int(fold_histories[0]['eval_epoch'][i]), float(mean_loss[i])
+
 def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, history=None,
-                     eval_sets=None, eval_every=1):
+                     eval_sets=None, eval_every=1, early_stopping=None, restore_epoch=None):
     """
     Trains a `LinearSVM` from scratch via gradient descent on the standard
     soft-margin primal SVM objective:
@@ -282,7 +383,19 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
             This only observes the model: training is identical with or
             without it.
         eval_every: evaluate every N epochs (the last epoch is always
-            evaluated, so the final point equals the returned model's score).
+            evaluated, so without early stopping the final point equals the
+            returned model's score).
+        early_stopping: optional `EarlyStopping` instance. Its `monitor` eval
+            set's loss is checked at every evaluation; the returned model
+            carries the weights of the best epoch, and training ends early if
+            its `patience` runs out. The per-epoch history arrays then keep
+            their full length (NaN after the stop) so folds stay aligned.
+            history gets 'best_epoch' and 'stopped_epoch' (None = ran all).
+        restore_epoch: optional 1-based epoch. The model trains for the full
+            `epochs` (same learning-rate schedule as the CV models), but the
+            weights of this epoch are the ones returned. Used for the final
+            refit, with the epoch chosen by CV (`select_best_epoch`), since
+            the full training split has no validation set to stop on.
 
     Returns:
         A trained `LinearSVM` instance (already in `.eval()` mode).
@@ -316,9 +429,16 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
     if eval_sets and history is None:
         raise ValueError("eval_sets requires a history dict to store the per-epoch scores in")
     eval_sets = eval_sets or {}
+    if early_stopping is not None and early_stopping.monitor not in eval_sets:
+        raise ValueError(f"early_stopping monitors '{early_stopping.monitor}', "
+                         f"which is not in eval_sets {list(eval_sets)}")
+    if early_stopping is not None and restore_epoch is not None:
+        raise ValueError("use either early_stopping or restore_epoch, not both")
     eval_epochs = []
     snapshots = {name: [] for name in eval_sets}
     loss_snapshots = {name: [] for name in eval_sets}
+    restore_state = None
+    stopped = False
 
     model.train()
     for epoch in range(epochs):
@@ -338,6 +458,9 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
             history['w_norm'].append(w.detach().norm().item())
             history['bias'].append(model.linear.bias.item())
 
+        if restore_epoch is not None and epoch + 1 == restore_epoch:
+            restore_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
         # Score the model as it is AFTER this epoch's update
         if eval_sets and ((epoch + 1) % eval_every == 0 or epoch == epochs - 1):
             with torch.no_grad():
@@ -347,6 +470,25 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
                         _objective_loss(model, X_eval, y_eval, C, class_weight_balanced=class_weight_balanced)
                     )
             eval_epochs.append(epoch + 1)
+            if early_stopping is not None and early_stopping.step(
+                    epoch + 1, loss_snapshots[early_stopping.monitor][-1], model):
+                stopped = True
+                break
+
+    # Early stop: pad every per-epoch record to its full planned length with
+    # NaN, so histories of folds that stopped at different epochs still stack
+    # (plots simply end the line at the stop).
+    if stopped:
+        if history is not None:
+            for key in ('loss', 'w_norm', 'bias'):
+                history[key].extend([float('nan')] * (epochs - len(history[key])))
+        planned = [e for e in range(1, epochs + 1) if e % eval_every == 0 or e == epochs]
+        n_missing = len(planned) - len(eval_epochs)
+        nan_row = torch.full((3,), float('nan'), device=DEVICE)
+        for name in eval_sets:
+            snapshots[name].extend([nan_row] * n_missing)
+            loss_snapshots[name].extend([float('nan')] * n_missing)
+        eval_epochs = planned
 
     if eval_sets:
         history['eval_epoch'] = np.array(eval_epochs)
@@ -356,6 +498,17 @@ def train_linear_svm(X, y, C, epochs=3000, lr=0.01, class_weight_balanced=True, 
             history[f'{name}_sen'] = values[:, 1]
             history[f'{name}_spe'] = values[:, 2]
             history[f'{name}_loss'] = np.asarray(loss_snapshots[name], dtype=float)
+
+    # Hand back the best weights instead of the last ones
+    if early_stopping is not None:
+        early_stopping.restore_best(model)
+        if history is not None:
+            history['best_epoch'] = early_stopping.best_epoch
+            history['stopped_epoch'] = early_stopping.stopped_epoch
+    elif restore_state is not None:
+        model.load_state_dict(restore_state)
+        if history is not None:
+            history['best_epoch'] = restore_epoch
 
     model.eval()
     return model
@@ -440,7 +593,8 @@ def _mean_over_folds(fold_histories, key):
         return np.nanmean(stacked, axis=0)
 
 
-def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_path, xscale='log'):
+def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_path, xscale='log',
+                      best_epoch=None):
     """
     Saves one 2x3 figure with the score evolution EPOCH BY EPOCH (the
     epoch-wise counterpart of the per-C validation curve).
@@ -471,6 +625,9 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
         out_path: where to save the PNG.
         xscale: 'log' (default - most of the change happens in the first
             tens of epochs) or 'linear'.
+        best_epoch: early-stopping epoch chosen by CV (`select_best_epoch`);
+            drawn as a vertical dashed line on panels D, E and F. None = no
+            early stopping, no line.
     """
     colors = plt.cm.viridis(np.linspace(0, 0.9, len(C_grid)))
     fig, axes = plt.subplots(2, 3, figsize=(19, 10.5))
@@ -513,7 +670,6 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
     ax.plot(ep, best['train_spe'], color='blue', lw=1.4, ls='--', label='Especificidade - treino')
     ax.plot(ep, best['val_spe'], color='orange', lw=1.4, ls='--', label='Especificidade - validação')
     style(ax, f'D. CV no C escolhido (C={C_grid[best_idx]}): treino vs validação', 'Score')
-    ax.legend(loc='lower right', fontsize=9)
 
     # --- E: train vs validation loss for chosen C (CV fold mean) ---
     ax = axes[1, 1]
@@ -522,7 +678,6 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
         ep_loss = best['eval_epoch']
         ax.plot(ep_loss, best['train_loss'], color='blue', lw=1.8, label='Loss - treino (CV)')
         ax.plot(ep_loss, best['val_loss'], color='orange', lw=1.8, label='Loss - validação (CV)')
-        ax.legend(loc='upper right', fontsize=9)
     else:
         loss = np.asarray(final_hist['loss'])
         ax.plot(np.arange(1, len(loss) + 1), loss, color='#444444', lw=1.6, label='Loss - treino (final)')
@@ -537,23 +692,34 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
     ax.plot(ep, final_hist['train_spe'], color='blue', lw=1.4, ls='--', label='Especificidade - treino')
     ax.plot(ep, final_hist['test_spe'], color='red', lw=1.4, ls='--', label='Especificidade - teste')
     style(ax, 'F. Modelo final: treino vs teste\n(teste só para visualização, não para escolher época/C)', 'Score')
-    ax.legend(loc='lower right', fontsize=9)
+
+    if best_epoch is not None:
+        for ax in (axes[1, 0], axes[1, 1], axes[1, 2]):
+            ax.axvline(best_epoch, color='green', ls=':', lw=1.8,
+                       label=f'Early stopping (época {best_epoch})')
+    for ax, loc in ((axes[1, 0], 'lower right'), (axes[1, 1], 'upper right'), (axes[1, 2], 'lower right')):
+        ax.legend(loc=loc, fontsize=9)
 
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     fig.savefig(out_path, dpi=200)
     plt.close(fig)
 
-def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed):
+def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed,
+                          early_stopping=False, patience=None):
     c_start = C_grid[0] if len(C_grid) > 0 else "none"
     c_end = C_grid[-1] if len(C_grid) > 0 else "none"
+    es_tag = ""
+    if early_stopping:
+        es_tag = f"_es{'' if patience is None else f'-p{patience}'}"
     return (
         f"rate{training_rate}_C{c_start}-{c_end}_nC{len(C_grid)}_"
-        f"ep{epochs}_lr{lr}_splits{n_splits}_seed{seed}"
+        f"ep{epochs}_lr{lr}_splits{n_splits}_seed{seed}{es_tag}"
     )
 
 def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 1, 10, 100),
                                    epochs=3000, lr=0.01, n_splits=3, seed=42,
-                                   eval_every=1, epoch_xscale='log'):
+                                   eval_every=1, epoch_xscale='log',
+                                   early_stopping=True, patience=None, min_delta=0.0):
     """
     End-to-end training pipeline: for every patient with a saved feature
     dataset (X_chbXX.pt / y_chbXX.pt, produced by poincare_features.py or
@@ -575,10 +741,16 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
          one (train_score, val_score) pair per C, which is exactly what
          gets plotted in the "validation curve" - see module docstring
          guidance on reading over/underfitting from it.
+         With early stopping, every fold model is returned at its own
+         best-validation-loss epoch (`EarlyStopping`), so C is judged on
+         early-stopped models, not on whatever the last epoch happened to be.
       4. Pick the C with the best mean validation sensitivity, then retrain
          a fresh model on the FULL training split with that C (the
          cross-validation models themselves are discarded - they only exist
-         to pick C).
+         to pick C). With early stopping, the final model keeps the weights
+         of the epoch where the fold-mean validation loss of that C was
+         lowest (`select_best_epoch`): the full training split has no
+         validation set left, and the test set must not pick the epoch.
       5. Evaluate that final model on the untouched test split
          (`compute_metrics`), and save the model + scaler to
          `models_torch/`, plus the validation-curve plot.
@@ -599,6 +771,13 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         eval_every: score the models every N epochs for the per-epoch plots
             (1 = every epoch; raise it to speed things up on long runs).
         epoch_xscale: x-axis scale of the per-epoch plots, 'log' or 'linear'.
+        early_stopping: if True (default), use early stopping on the
+            validation loss as described in steps 3-4. False = old behavior,
+            every model is the one from the last epoch.
+        patience: evaluations without improvement before a CV fold stops
+            training. None (default) = always run all epochs and only restore
+            the best weights (full curves in the plots).
+        min_delta: minimum val-loss decrease that counts as an improvement.
 
     Returns:
         None. Side effects: prints per-patient and aggregate metrics to
@@ -614,6 +793,10 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     log_print(f"Iniciando Treinamento Específico por Paciente (Taxa de Treino: {training_rate*100}%)")
     log_print("Modelo: SVM Linear via PyTorch (hinge loss, gradiente descendente)")
     log_print(f"Hiperparâmetros: epochs={epochs}, lr={lr}, C_grid={C_grid}, n_splits={n_splits}, device={DEVICE}")
+    if early_stopping:
+        log_print(f"Early stopping: monitorando loss de validação (patience={patience}, min_delta={min_delta})")
+    else:
+        log_print("Early stopping: desativado (modelo da última época)")
 
     all_accuracies = []
     all_sensitivities = []
@@ -625,7 +808,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     models_dir = os.path.join(SCRIPT_DIR, 'models_torch')
     features_dir = os.path.join(SCRIPT_DIR, 'poincare_features_data')
 
-    run_folder_name = build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed)
+    run_folder_name = build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed,
+                                            early_stopping=early_stopping, patience=patience)
     run_root = os.path.join(curves_dir, run_folder_name)
     validations_dir = os.path.join(run_root, 'validations')
     epoch_evolution_dir = os.path.join(run_root, 'epoch_evolution')
@@ -682,6 +866,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
         mean_train_scores, mean_test_scores = [], []
         cv_curves = []  # per C: fold-mean score per epoch (for the epoch plot)
+        fold_histories_per_C = []  # per C: raw fold histories (to pick the early-stopping epoch)
         for C in C_grid:
             fold_train_scores, fold_val_scores = [], []
             fold_histories = []
@@ -695,10 +880,12 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
                     continue
 
                 fold_hist = {}
+                stopper = (EarlyStopping(monitor='val', patience=patience, min_delta=min_delta)
+                           if early_stopping else None)
                 fold_model = train_linear_svm(
                     Xf_train, yf_train, C=C, epochs=epochs, lr=lr, history=fold_hist,
                     eval_sets={'train': (Xf_train, yf_train), 'val': (Xf_val, yf_val)},
-                    eval_every=eval_every,
+                    eval_every=eval_every, early_stopping=stopper,
                 )
                 fold_histories.append(fold_hist)
 
@@ -709,6 +896,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
             mean_train_scores.append(np.nanmean(fold_train_scores) if fold_train_scores else np.nan)
             mean_test_scores.append(np.nanmean(fold_val_scores) if fold_val_scores else np.nan)
+            fold_histories_per_C.append(fold_histories)
             if fold_histories:
                 curve = {'eval_epoch': fold_histories[0]['eval_epoch']}
                 for key in ('train_sen', 'val_sen', 'train_spe', 'val_spe', 'train_loss', 'val_loss', 'loss'):
@@ -723,6 +911,15 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         best_idx = int(np.nanargmax(mean_test_scores))
         best_C = C_grid[best_idx]
 
+        # Early-stopping epoch for the final model: chosen on the CV
+        # validation loss of the chosen C, never on the test set.
+        best_epoch = None
+        if early_stopping:
+            best_epoch, best_val_loss = select_best_epoch(fold_histories_per_C[best_idx])
+            if best_epoch is not None:
+                log_print(f"[{patient_id}] Early stopping: melhor época = {best_epoch}/{epochs} "
+                          f"(loss média de validação CV = {best_val_loss:.4f})")
+
         # 4. Refit no treino completo com o melhor C
         # The test set is only OBSERVED per epoch (for the plot); it plays no
         # part in training or in choosing C.
@@ -730,14 +927,12 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         model = train_linear_svm(
             X_train_scaled, y_train, C=best_C, epochs=epochs, lr=lr, history=final_hist,
             eval_sets={'train': (X_train_scaled, y_train), 'test': (X_test_scaled, y_test)},
-            eval_every=eval_every,
+            eval_every=eval_every, restore_epoch=best_epoch,
         )
 
         # 5. Avaliação no conjunto de teste (futuro cronológico)
 
-        #@TODO adicionar curva loss na validacao tbm junto com o treino para comparar melhor e ver o overfitting
         #@TODO mudar os plots dos gráficos para testar ao fim do treinamento e mostrar testes também
-        #talvez nao seja adequado pegar sempre o melhor modelo da ultima epoca - melhorar isso pois pode haver overfitting
         y_pred = predict_svm(model, X_test_scaled)
         acc, sen, spe, pre = compute_metrics(y_test, y_pred)
 
@@ -753,7 +948,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
         # Salva os modelos
         torch.save(
-            {'state_dict': model.state_dict(), 'n_features': X_train.shape[1], 'best_C': best_C},
+            {'state_dict': model.state_dict(), 'n_features': X_train.shape[1], 'best_C': best_C,
+             'best_epoch': best_epoch if best_epoch is not None else epochs},
             os.path.join(models_dir, f'svm_linear_{patient_id}.pt')
         )
         torch.save({'mean': mean.cpu(), 'std': std.cpu()}, os.path.join(models_dir, f'scaler_{patient_id}.pt'))
@@ -778,7 +974,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         plot_epoch_curves(
             patient_id, C_grid, cv_curves, best_idx, final_hist,
             os.path.join(epoch_evolution_dir, f'epoch_curve_{patient_id}.png'),
-            xscale=epoch_xscale,
+            xscale=epoch_xscale, best_epoch=best_epoch,
         )
         
         # Raw numbers, so the epoch plots can be redrawn/customized without retraining.
@@ -789,6 +985,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         np.savez(
             os.path.join(results_dir, f'epoch_curves_{patient_id}.npz'),
             C_grid=np.array(C_grid, dtype=float), best_C=best_C,
+            best_epoch=best_epoch if best_epoch is not None else epochs,
             eval_epoch=final_hist['eval_epoch'],
             cv_train_sen=cv_matrix('train_sen', n_eval), cv_val_sen=cv_matrix('val_sen', n_eval),
             cv_train_spe=cv_matrix('train_spe', n_eval), cv_val_spe=cv_matrix('val_spe', n_eval),
@@ -912,6 +1109,24 @@ def parse_args():
         choices=["log", "linear"],
         help="Escala do eixo X nos gráficos por época: log ou linear (padrão: log).",
     )
+    parser.add_argument(
+        "--no-early-stopping",
+        action="store_true",
+        help="Desativa o early stopping: usa o modelo da última época.",
+    )
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=None,
+        help="Avaliações sem melhora na loss de validação antes de parar um fold de CV "
+             "(padrão: nenhuma - treina todas as épocas e restaura os melhores pesos).",
+    )
+    parser.add_argument(
+        "--min-delta",
+        type=float,
+        default=0.0,
+        help="Queda mínima da loss de validação para contar como melhora (padrão: 0.0).",
+    )
     return parser.parse_args()
 
 if __name__ == "__main__":
@@ -926,4 +1141,7 @@ if __name__ == "__main__":
         seed=args.seed,
         eval_every=args.eval_every,
         epoch_xscale=args.epoch_xscale,
+        early_stopping=not args.no_early_stopping,
+        patience=args.patience,
+        min_delta=args.min_delta,
     )
