@@ -190,6 +190,141 @@ def stratified_kfold_indices(y, n_splits=3, seed=42):
         folds.append((train_idx, test_idx))
     return folds
 
+# poincare_features.py samples exactly this many background windows per .edf file
+# (keep both in sync); used to rebuild the file of each window for old datasets.
+BG_WINDOWS_PER_FILE = 15
+
+def infer_recording_groups(y, bg_per_file=BG_WINDOWS_PER_FILE):
+    """
+    Rebuilds which .edf file each window came from, for feature datasets
+    saved before poincare_features.py started writing groups_<patient>.pt.
+
+    How: poincare_features.py concatenates the files of a patient, and each
+    file contributes [its seizure windows (label 1)] followed by exactly
+    `bg_per_file` background windows (label 0). So a run of 1s always starts
+    a new file, and inside a run of 0s a new file starts every `bg_per_file`
+    windows. Several seizures of the same file land in the same group, which
+    is what we want: they share one recording session.
+
+    Args:
+        y: torch.Tensor of shape (n_samples,) with binary labels (0/1), in
+            the order they were saved.
+        bg_per_file: background windows sampled per file.
+
+    Returns:
+        1D numpy int array of shape (n_samples,): the group (file) id of
+        every window, numbered 0, 1, 2, ... in saving order.
+    """
+    y_np = y.cpu().numpy()
+    groups = np.empty(len(y_np), dtype=np.int64)
+    group = -1
+    bg_count = bg_per_file  # so the first window always opens group 0
+    prev = None
+    for i, label in enumerate(y_np):
+        if label == 1:
+            if prev != 1:
+                group += 1
+            bg_count = 0
+        else:
+            if bg_count >= bg_per_file:
+                group += 1
+                bg_count = 0
+            bg_count += 1
+        groups[i] = group
+        prev = label
+    return groups
+
+def load_recording_groups(features_dir, patient_id, y):
+    """
+    Returns the .edf file id of every window of a patient: read from
+    groups_<patient>.pt (written by poincare_features.py) when it exists and
+    matches `y`, otherwise rebuilt from the label layout
+    (`infer_recording_groups`).
+    """
+    path = os.path.join(features_dir, f"groups_{patient_id}.pt")
+    if os.path.exists(path):
+        groups = torch.load(path, map_location='cpu').cpu().numpy()
+        if len(groups) == len(y):
+            return groups
+        log_print(f"[AVISO] {path} não corresponde a y_{patient_id}.pt; inferindo os arquivos pelos rótulos.")
+    return infer_recording_groups(y)
+
+def grouped_split_indices(y, groups, training_rate=0.50, val_rate=1/3, seed=42):
+    """
+    Splits a patient's windows into train / validation / test so that EVERY
+    set has seizures, without letting windows of the same recording leak
+    across sets.
+
+    Why groups and not windows: consecutive 1-second windows of one seizure
+    are almost copies of each other. Shuffling single windows would put
+    near-copies in train and test, and the test score would be optimistic.
+    Here the unit that gets shuffled is a whole .edf file (its seizure
+    windows + its background windows), so every set is made of recordings
+    the other sets never saw.
+
+    How: files with at least one seizure window and files with none are
+    shuffled separately (same `seed`) and each list is cut with the same
+    proportions: test = 1 - training_rate, validation = training_rate *
+    val_rate, train = the rest. For the seizure files the counts are then
+    forced to at least 1 per set, which is what guarantees seizures in
+    train, validation and test (so a patient needs >= 3 seizure files).
+
+    Args:
+        y: torch.Tensor of shape (n_samples,) with binary labels (0/1).
+        groups: array of shape (n_samples,) with the file id of each window
+            (see `load_recording_groups`).
+        training_rate: share of the files used for train + validation; the
+            rest is the test set (same meaning as in the chronological split,
+            where the validation folds also live inside the training share).
+        val_rate: share of the train + validation files kept for validation.
+        seed: random seed controlling the shuffle, for reproducibility.
+
+    Returns:
+        None if there are fewer than 3 seizure files. Otherwise a tuple
+        (train_idx, val_idx, test_idx, counts): three sorted 1D numpy arrays
+        of window indices, and a dict with the number of seizure files
+        ('seizure_files') and background-only files ('background_files') in
+        each set, as (train, val, test) tuples.
+    """
+    y_np = y.cpu().numpy()
+    groups = np.asarray(groups)
+    group_ids = np.unique(groups)
+    has_seizure = np.array([y_np[groups == g].any() for g in group_ids])
+
+    rng = np.random.RandomState(seed)
+    seizure_groups = rng.permutation(group_ids[has_seizure])
+    background_groups = rng.permutation(group_ids[~has_seizure])
+
+    n = len(seizure_groups)
+    if n < 3:
+        return None
+    test_rate = 1.0 - training_rate
+    dev_val_rate = training_rate * val_rate
+
+    # Seizure files: at least 1 in each set, train keeps the remainder (>= 1)
+    n_test = min(max(1, int(round(n * test_rate))), n - 2)
+    n_val = min(max(1, int(round(n * dev_val_rate))), n - n_test - 1)
+
+    m = len(background_groups)
+    m_test = int(round(m * test_rate))
+    m_val = min(int(round(m * dev_val_rate)), m - m_test)
+
+    def cut(arr, n_te, n_va):
+        return arr[n_te + n_va:], arr[n_te:n_te + n_va], arr[:n_te]  # train, val, test
+
+    seiz_sets = cut(seizure_groups, n_test, n_val)
+    bg_sets = cut(background_groups, m_test, m_val)
+
+    idx_sets = tuple(
+        np.where(np.isin(groups, np.concatenate([s, b])))[0]
+        for s, b in zip(seiz_sets, bg_sets)
+    )
+    counts = {
+        'seizure_files': tuple(len(s) for s in seiz_sets),
+        'background_files': tuple(len(b) for b in bg_sets),
+    }
+    return (*idx_sets, counts)
+
 def _metrics_tensor(scores, y_true):
     """
     Same definitions as `compute_metrics`, but computed entirely on-device and
@@ -731,21 +866,26 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
     plt.close(fig)
 
 def build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed,
-                          early_stopping=False, patience=None):
+                          early_stopping=False, patience=None,
+                          split_mode='chronological', val_rate=None):
     c_start = C_grid[0] if len(C_grid) > 0 else "none"
     c_end = C_grid[-1] if len(C_grid) > 0 else "none"
     es_tag = ""
     if early_stopping:
         es_tag = f"_es{'' if patience is None else f'-p{patience}'}"
+    # Chronological runs keep their old folder names; grouped runs use one
+    # validation set instead of n_splits folds, so they say that instead.
+    split_tag = f"splits{n_splits}" if split_mode == 'chronological' else f"grouped-val{val_rate:g}"
     return (
         f"rate{training_rate}_C{c_start}-{c_end}_nC{len(C_grid)}_"
-        f"ep{epochs}_lr{lr}_splits{n_splits}_seed{seed}{es_tag}"
+        f"ep{epochs}_lr{lr}_{split_tag}_seed{seed}{es_tag}"
     )
 
 def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 1, 10, 100),
                                    epochs=3000, lr=0.01, n_splits=3, seed=42,
                                    eval_every=1, epoch_xscale='log', epoch_zoom=False,
-                                   early_stopping=True, patience=None, min_delta=0.0):
+                                   early_stopping=True, patience=None, min_delta=0.0,
+                                   split_mode='grouped', val_rate=1/3):
     """
     End-to-end training pipeline: for every patient with a saved feature
     dataset (X_chbXX.pt / y_chbXX.pt, produced by poincare_features.py or
@@ -754,16 +894,22 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     data, and saves the model, scaler, and diagnostic plots.
 
     How, per patient:
-      1. Split the patient's windows chronologically (first `training_rate`
-         fraction = train, rest = test) - NOT shuffled, so the test set is
-         always in the "future" relative to training, which is the
-         realistic scenario for a system meant to detect new seizures.
+      1. Split the patient's windows, depending on `split_mode`:
+         - 'grouped' (default): whole .edf files are shuffled and dealt into
+           train / validation / test (`grouped_split_indices`), with at
+           least one seizure file in each set. The "training split" of the
+           steps below is train + validation.
+         - 'chronological': first `training_rate` fraction of the windows =
+           training split, rest = test, NOT shuffled, so the test set is in
+           the "future". A patient whose seizures all fall on one side of
+           the cut is skipped.
       2. Fit a scaler (`fit_scaler`) on the training split only, and apply
          it to both splits (`apply_scaler`).
-      3. For every candidate C in `C_grid`, run `n_splits`-fold
-         cross-validation on the training split (`stratified_kfold_indices`
-         + `train_linear_svm` + `compute_metrics`), scoring each fold by
-         validation sensitivity, and average across folds. This produces
+      3. For every candidate C in `C_grid`, score it on validation data
+         (`train_linear_svm` + `compute_metrics`, scoring = validation
+         sensitivity): in 'grouped' mode on the one validation set, in
+         'chronological' mode as the mean over `n_splits` folds of the
+         training split (`stratified_kfold_indices`). This produces
          one (train_score, val_score) pair per C, which is exactly what
          gets plotted in the "validation curve" - see module docstring
          guidance on reading over/underfitting from it.
@@ -785,15 +931,17 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
          patient.
 
     Args:
-        training_rate: fraction of each patient's windows (in chronological
-            order) used for training; the rest is held out as the test set.
+        training_rate: share of each patient's data used for training
+            (train + validation); the rest is held out as the test set.
+            Windows in 'chronological' mode, .edf files in 'grouped' mode.
         C_grid: iterable of candidate regularization strengths to try per
             patient - see `train_linear_svm` for what C controls.
         epochs: number of gradient-descent steps used to train every model
             (both the cross-validation models and the final refit).
         lr: learning rate passed to `train_linear_svm`.
-        n_splits: number of cross-validation folds used to score each C.
-        seed: random seed for the fold splits (model init is deterministic).
+        n_splits: number of cross-validation folds used to score each C
+            ('chronological' mode only).
+        seed: random seed for the splits (model init is deterministic).
         eval_every: score the models every N epochs for the per-epoch plots
             (1 = every epoch; raise it to speed things up on long runs).
         epoch_xscale: x-axis scale of the per-epoch plots, 'log' or 'linear'.
@@ -807,6 +955,9 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
             training. None (default) = always run all epochs and only restore
             the best weights (full curves in the plots).
         min_delta: minimum val-loss decrease that counts as an improvement.
+        split_mode: 'grouped' or 'chronological' - see step 1.
+        val_rate: 'grouped' mode only: share of the train + validation files
+            kept for validation (default 1/3, like one of 3 CV folds).
 
     Returns:
         None. Side effects: prints per-patient and aggregate metrics to
@@ -822,6 +973,11 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     log_print(f"Iniciando Treinamento Específico por Paciente (Taxa de Treino: {training_rate*100}%)")
     log_print("Modelo: SVM Linear via PyTorch (hinge loss, gradiente descendente)")
     log_print(f"Hiperparâmetros: epochs={epochs}, lr={lr}, C_grid={C_grid}, n_splits={n_splits}, device={DEVICE}")
+    if split_mode == 'grouped':
+        log_print(f"Divisão: por arquivo .edf (treino/validação/teste, seed={seed}, "
+                  f"validação={val_rate:g} do treino), com crises garantidas nos três conjuntos")
+    else:
+        log_print("Divisão: cronológica por janela (treino = início, teste = fim)")
     if early_stopping:
         log_print(f"Early stopping: monitorando loss de validação (patience={patience}, min_delta={min_delta})")
     else:
@@ -838,7 +994,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     features_dir = os.path.join(SCRIPT_DIR, 'poincare_features_data')
 
     run_folder_name = build_run_folder_name(training_rate, C_grid, epochs, lr, n_splits, seed,
-                                            early_stopping=early_stopping, patience=patience)
+                                            early_stopping=early_stopping, patience=patience,
+                                            split_mode=split_mode, val_rate=val_rate)
     run_root = os.path.join(curves_dir, run_folder_name)
     validations_dir = os.path.join(run_root, 'validations')
     epoch_evolution_dir = os.path.join(run_root, 'epoch_evolution')
@@ -871,27 +1028,52 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         X = torch.load(x_path, map_location=DEVICE).float()
         y = torch.load(y_path, map_location=DEVICE).long()
 
-        # 1. Divisão Cronológica (Sem embaralhamento)
-        split_idx = int(len(X) * training_rate)
-        X_train, X_test = X[:split_idx], X[split_idx:]
-        y_train, y_test = y[:split_idx], y[split_idx:]
+        if split_mode == 'grouped':
+            # 1. Divisão por arquivo .edf: crises garantidas em treino, validação e teste
+            groups = load_recording_groups(features_dir, patient_id, y)
+            split = grouped_split_indices(y, groups, training_rate=training_rate,
+                                          val_rate=val_rate, seed=seed)
+            if split is None:
+                log_print(f"[AVISO] {patient_id} tem menos de 3 arquivos com crise "
+                          f"(1 para cada conjunto). Pulando paciente.")
+                continue
+            train_idx, val_idx, test_idx, counts = split
+            # "Training split" = train + val (the scaler and the final refit use
+            # both); the single validation fold is its tail.
+            dev_idx = np.concatenate([train_idx, val_idx])
+            X_train, y_train = X[dev_idx], y[dev_idx]
+            X_test, y_test = X[test_idx], y[test_idx]
+            folds = [(np.arange(len(train_idx)), np.arange(len(train_idx), len(dev_idx)))]
 
-        if y_train.sum().item() == 0 or y_test.sum().item() == 0:
-            log_print(f"[AVISO] {patient_id} sem crises no treino ou teste. Pulando paciente.")
-            continue
-        if y_train.sum().item() < n_splits:
-            # Every CV fold would lack seizures in train or validation -> no C can be scored
-            log_print(f"[AVISO] {patient_id} tem menos de {n_splits} janelas de crise no treino. Pulando paciente.")
-            continue
+            sf, bf = counts['seizure_files'], counts['background_files']
+            for name, k, idx in (('treino', 0, train_idx), ('validação', 1, val_idx), ('teste', 2, test_idx)):
+                log_print(f"[{patient_id}] {name:9s}: {sf[k]} arquivo(s) com crise + {bf[k]} sem crise | "
+                          f"{int(y[idx].sum().item())} janelas de crise de {len(idx)}")
+        else:
+            # 1. Divisão Cronológica (Sem embaralhamento)
+            split_idx = int(len(X) * training_rate)
+            X_train, X_test = X[:split_idx], X[split_idx:]
+            y_train, y_test = y[:split_idx], y[split_idx:]
+
+            if y_train.sum().item() == 0 or y_test.sum().item() == 0:
+                log_print(f"[AVISO] {patient_id} sem crises no treino ou teste. Pulando paciente.")
+                continue
+            if y_train.sum().item() < n_splits:
+                # Every CV fold would lack seizures in train or validation -> no C can be scored
+                log_print(f"[AVISO] {patient_id} tem menos de {n_splits} janelas de crise no treino. Pulando paciente.")
+                continue
+            folds = stratified_kfold_indices(y_train, n_splits=n_splits, seed=seed)
 
         # 2. Padronização
         mean, std = fit_scaler(X_train)
         X_train_scaled = apply_scaler(X_train, mean, std)
         X_test_scaled = apply_scaler(X_test, mean, std)
 
-        # 3. Stratified K-Fold + grid search manual sobre C
-        log_print(f"[{patient_id}] Tunando hiperparâmetro C via {n_splits}-fold CV (scoring=recall)...")
-        folds = stratified_kfold_indices(y_train, n_splits=n_splits, seed=seed)
+        # 3. Grid search manual sobre C (validação única ou Stratified K-Fold)
+        if split_mode == 'grouped':
+            log_print(f"[{patient_id}] Tunando hiperparâmetro C no conjunto de validação (scoring=recall)...")
+        else:
+            log_print(f"[{patient_id}] Tunando hiperparâmetro C via {n_splits}-fold CV (scoring=recall)...")
 
         mean_train_scores, mean_test_scores = [], []
         cv_curves = []  # per C: fold-mean score per epoch (for the epoch plot)
@@ -990,7 +1172,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         plt.ylabel('Score (Recall/Sensibilidade)')
 
         plt.semilogx(C_grid, mean_train_scores, label='Score de Treino', color='blue', marker='o')
-        plt.semilogx(C_grid, mean_test_scores, label='Score de Validação (CV)', color='orange', marker='s')
+        val_label = 'Score de Validação' if split_mode == 'grouped' else 'Score de Validação (CV)'
+        plt.semilogx(C_grid, mean_test_scores, label=val_label, color='orange', marker='s')
 
         plt.grid(True, which="both", ls="--", alpha=0.5)
         plt.legend(loc='best')
@@ -1162,6 +1345,22 @@ def parse_args():
         default=0.0,
         help="Queda mínima da loss de validação para contar como melhora (padrão: 0.0).",
     )
+    parser.add_argument(
+        "--split-mode",
+        type=str,
+        default="grouped",
+        choices=["grouped", "chronological"],
+        help="grouped: sorteia arquivos .edf inteiros em treino/validação/teste, com crises "
+             "garantidas nos três; chronological: início das janelas = treino, fim = teste "
+             "(padrão: grouped).",
+    )
+    parser.add_argument(
+        "--val-rate",
+        type=float,
+        default=1/3,
+        help="Só no modo grouped: fração dos arquivos de treino reservada para validação "
+             "(padrão: 1/3).",
+    )
     return parser.parse_args()
 
 if __name__ == "__main__":
@@ -1180,4 +1379,6 @@ if __name__ == "__main__":
         early_stopping=not args.no_early_stopping,
         patience=args.patience,
         min_delta=args.min_delta,
+        split_mode=args.split_mode,
+        val_rate=args.val_rate,
     )

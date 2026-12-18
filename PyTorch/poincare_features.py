@@ -38,6 +38,11 @@ CHANNELS_TO_KEEP = [
 # (10 = numpy's np.histogram default). Must match SciPy/poincare_features.py.
 N_ENTROPY_BINS = 10
 
+# Background (label 0) windows sampled per .edf file. svm_training.py relies on
+# this layout to rebuild the file of each window when groups_<patient>.pt is
+# missing, so keep BG_WINDOWS_PER_FILE there in sync.
+BG_WINDOWS_PER_FILE = 15
+
 # ==========================================
 # 1. Phase Space Reconstruction (PSR)
 # ==========================================
@@ -435,7 +440,7 @@ def process_single_file(file_name, group, base_path, window_sec, sfreq):
 
         # 7. Background (Label 0)
         cont_bg = 0
-        while cont_bg < 15:
+        while cont_bg < BG_WINDOWS_PER_FILE:
             start = np.random.randint(0, data.shape[1] - janela_samples)
             if not np.any(is_seizure[start: start + janela_samples]):
                 window = data[:, start:start + janela_samples]
@@ -467,10 +472,13 @@ if __name__ == "__main__":
             for f, file_group in group.groupby('file_name')
         )
 
-        X_patient, y_patient = [], []
+        X_patient, y_patient, groups_patient = [], [], []
         for res in results:
             if res is not None:
                 if res[0].shape[0] > 0 and res[1].shape[0] > 0:
+                    # Group = index of the .edf file each window came from, so
+                    # svm_training.py can split whole recordings, not windows
+                    groups_patient.append(torch.full((res[1].shape[0],), len(X_patient), dtype=torch.long))
                     X_patient.append(res[0])
                     y_patient.append(res[1])
 
@@ -479,4 +487,5 @@ if __name__ == "__main__":
             y_stacked = torch.cat(y_patient, dim=0)
             torch.save(X_stacked, os.path.join(features_dir, f'X_{patient_id}.pt'))
             torch.save(y_stacked, os.path.join(features_dir, f'y_{patient_id}.pt'))
+            torch.save(torch.cat(groups_patient, dim=0), os.path.join(features_dir, f'groups_{patient_id}.pt'))
             print(f"Salvo {patient_id}: X={tuple(X_stacked.shape)}")
