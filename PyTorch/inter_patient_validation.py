@@ -22,8 +22,8 @@ def run_inter_patient_validation():
     `models_torch/`), loads A's model and scaler, then for every patient B
     with a saved dataset (including A itself), standardizes B's features
     using A's scaler and evaluates A's model on B's full dataset
-    (`compute_metrics`). This produces three N x N matrices (accuracy,
-    sensitivity, specificity; N = number of trained patients), where entry
+    (`compute_metrics`). This produces four N x N matrices (accuracy,
+    sensitivity, specificity, precision; N = number of trained patients), where entry
     (i, j) = "model trained on patient i, tested on patient j's data". The
     diagonal (i == j, i.e. a patient tested on their own data) is excluded
     from the summary statistics, since that's the "easy" same-patient case
@@ -31,8 +31,8 @@ def run_inter_patient_validation():
     off-diagonal, cross-patient performance.
 
     Takes no arguments and returns nothing; instead it prints a per-patient
-    and overall cross-patient report to stdout, and saves two heatmaps
-    (mean cross-patient sensitivity and specificity) to
+    and overall cross-patient report to stdout, and saves three heatmaps
+    (cross-patient sensitivity, specificity and precision) to
     `results/cross_patient_torch/inter_patient_heatmaps.png`. Requires
     `svm_training.train_patient_specific_models` to have been run first, so
     that `models_torch/` and the per-patient `X_*.pt`/`y_*.pt` files exist;
@@ -61,6 +61,7 @@ def run_inter_patient_validation():
     matrix_acc = np.zeros((n_patients, n_patients))
     matrix_sen = np.zeros((n_patients, n_patients))
     matrix_spe = np.zeros((n_patients, n_patients))
+    matrix_pre = np.zeros((n_patients, n_patients))
 
     # 2. Loop Duplo: Treino vs Teste
     for i, train_id in enumerate(trained_patients):
@@ -88,16 +89,18 @@ def run_inter_patient_validation():
                 X_test_scaled = apply_scaler(X_test_raw, mean, std)
                 y_pred = predict_svm(model, X_test_scaled)
 
-                acc, sen, spe = compute_metrics(y_test, y_pred)
+                acc, sen, spe, pre = compute_metrics(y_test, y_pred)
                 matrix_acc[i, j] = acc
                 matrix_sen[i, j] = sen if y_test.sum().item() > 0 else np.nan
                 matrix_spe[i, j] = spe if (len(y_test) - y_test.sum().item()) > 0 else np.nan
+                matrix_pre[i, j] = pre  # NaN when the model flagged no window as seizure
 
             except Exception as e:
                 print(f"  [ERRO DIMENSIONAL] Falha ao testar {train_id} em {test_id}: {e}")
                 matrix_acc[i, j] = np.nan
                 matrix_sen[i, j] = np.nan
                 matrix_spe[i, j] = np.nan
+                matrix_pre[i, j] = np.nan
 
             finally:
                 del X_test_raw
@@ -113,19 +116,22 @@ def run_inter_patient_validation():
     np.fill_diagonal(matrix_sen, np.nan)
     np.fill_diagonal(matrix_spe, np.nan)
     np.fill_diagonal(matrix_acc, np.nan)
+    np.fill_diagonal(matrix_pre, np.nan)
 
-    print(f"{'Modelo':<10} | {'Acurácia Média':<16} | {'Sensib. Média':<15} | {'Especif. Média':<15}")
-    print("-" * 65)
+    print(f"{'Modelo':<10} | {'Acurácia Média':<16} | {'Sensib. Média':<15} | {'Especif. Média':<15} | {'Precisão Média':<15}")
+    print("-" * 84)
 
     for i, train_id in enumerate(trained_patients):
         avg_acc = np.nanmean(matrix_acc[i, :])
         avg_sen = np.nanmean(matrix_sen[i, :])
         avg_spe = np.nanmean(matrix_spe[i, :])
+        avg_pre = np.nanmean(matrix_pre[i, :])
 
-        print(f"{train_id:<10} | {avg_acc:.4f}           | {avg_sen:.4f}          | {avg_spe:.4f}")
+        print(f"{train_id:<10} | {avg_acc:.4f}           | {avg_sen:.4f}          | {avg_spe:.4f}          | {avg_pre:.4f}")
 
-    print("-" * 65)
-    print(f"{'MÉDIA GERAL':<10} | {np.nanmean(matrix_acc):.4f}           | {np.nanmean(matrix_sen):.4f}          | {np.nanmean(matrix_spe):.4f}")
+    print("-" * 84)
+    print(f"{'MÉDIA GERAL':<10} | {np.nanmean(matrix_acc):.4f}           | {np.nanmean(matrix_sen):.4f}          | "
+          f"{np.nanmean(matrix_spe):.4f}          | {np.nanmean(matrix_pre):.4f}")
     print(f"{'='*50}\n")
 
     # 4. Geração dos Mapas de Calor (Heatmaps)
@@ -133,7 +139,7 @@ def run_inter_patient_validation():
     print(f"Salvando Heatmaps em '{os.path.join(cross_patient_dir, 'inter_patient_heatmaps.png')}'...")
     os.makedirs(cross_patient_dir, exist_ok=True)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(18, 8))
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(27, 8))
 
     sns.heatmap(matrix_sen, annot=True, fmt=".2f", cmap="Blues",
                 xticklabels=trained_patients, yticklabels=trained_patients, ax=ax1, vmin=0, vmax=1)
@@ -146,6 +152,12 @@ def run_inter_patient_validation():
     ax2.set_title("Especificidade Inter-Paciente (Média)")
     ax2.set_xlabel("Testado no Paciente (Dados)")
     ax2.set_ylabel("Treinado no Paciente (Modelo)")
+
+    sns.heatmap(matrix_pre, annot=True, fmt=".2f", cmap="Purples",
+                xticklabels=trained_patients, yticklabels=trained_patients, ax=ax3, vmin=0, vmax=1)
+    ax3.set_title("Precisão Inter-Paciente (Média)")
+    ax3.set_xlabel("Testado no Paciente (Dados)")
+    ax3.set_ylabel("Treinado no Paciente (Modelo)")
 
     plt.tight_layout()
     plt.savefig(os.path.join(cross_patient_dir, 'inter_patient_heatmaps.png'), dpi=300)

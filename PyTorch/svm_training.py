@@ -384,9 +384,10 @@ def predict_svm(model, X):
 
 def compute_metrics(y_true, y_pred):
     """
-    Computes accuracy, sensitivity, and specificity from true vs. predicted
-    binary labels (torch replacement for sklearn's accuracy_score/
-    recall_score, computed here directly from the confusion matrix counts).
+    Computes accuracy, sensitivity, specificity and precision from true vs.
+    predicted binary labels (torch replacement for sklearn's accuracy_score/
+    recall_score/precision_score, computed here directly from the confusion
+    matrix counts).
 
     Definitions (with 1 = seizure/positive, 0 = background/negative):
       - accuracy: fraction of all predictions that were correct.
@@ -397,6 +398,11 @@ def compute_metrics(y_true, y_pred):
       - specificity (recall on the negative class): of all the actual
         background windows, what fraction did the model correctly leave
         alone? Low specificity means lots of false alarms.
+      - precision (a.k.a. positive predictive value): of all the windows
+        the model flagged as seizure, what fraction really were seizures?
+        TP / (TP + FP). With rare seizures, even a small false-positive
+        rate can outnumber the true positives, so precision exposes false
+        alarms that a high specificity can hide.
 
     Args:
         y_true: torch.Tensor of shape (n_samples,) with the ground-truth 0/1
@@ -405,9 +411,11 @@ def compute_metrics(y_true, y_pred):
             labels (e.g. from `predict_svm`).
 
     Returns:
-        Tuple (acc, sen, spe) of plain Python floats. `sen` is NaN if there
-        are no positive samples in y_true (sensitivity undefined), and `spe`
-        is NaN if there are no negative samples (specificity undefined).
+        Tuple (acc, sen, spe, pre) of plain Python floats. `sen` is NaN if
+        there are no positive samples in y_true (sensitivity undefined),
+        `spe` is NaN if there are no negative samples (specificity
+        undefined), and `pre` is NaN if the model predicted no positives
+        (precision undefined).
     """
     y_true = y_true.long()
     y_pred = y_pred.long()
@@ -419,7 +427,8 @@ def compute_metrics(y_true, y_pred):
     acc = (tp + tn) / max(1, (tp + tn + fp + fn))
     sen = tp / (tp + fn) if (tp + fn) > 0 else float('nan')
     spe = tn / (tn + fp) if (tn + fp) > 0 else float('nan')
-    return acc, sen, spe
+    pre = tp / (tp + fp) if (tp + fp) > 0 else float('nan')
+    return acc, sen, spe, pre
 
 def _mean_over_folds(fold_histories, key):
     """Per-epoch mean of history[key] across CV folds (NaN-aware), or None if no folds."""
@@ -609,6 +618,7 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
     all_accuracies = []
     all_sensitivities = []
     all_specificities = []
+    all_precisions = []
     trained_patients = []
 
     curves_dir = os.path.join(SCRIPT_DIR, 'results', 'curves_torch')
@@ -692,8 +702,8 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
                 )
                 fold_histories.append(fold_hist)
 
-                _, train_sen, _ = compute_metrics(yf_train, predict_svm(fold_model, Xf_train))
-                _, val_sen, _ = compute_metrics(yf_val, predict_svm(fold_model, Xf_val))
+                _, train_sen, _, _ = compute_metrics(yf_train, predict_svm(fold_model, Xf_train))
+                _, val_sen, _, _ = compute_metrics(yf_val, predict_svm(fold_model, Xf_val))
                 fold_train_scores.append(train_sen)
                 fold_val_scores.append(val_sen)
 
@@ -729,15 +739,17 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         #@TODO mudar os plots dos gráficos para testar ao fim do treinamento e mostrar testes também
         #talvez nao seja adequado pegar sempre o melhor modelo da ultima epoca - melhorar isso pois pode haver overfitting
         y_pred = predict_svm(model, X_test_scaled)
-        acc, sen, spe = compute_metrics(y_test, y_pred)
+        acc, sen, spe, pre = compute_metrics(y_test, y_pred)
 
         all_accuracies.append(acc)
         all_sensitivities.append(sen)
         all_specificities.append(spe)
+        all_precisions.append(pre)
         trained_patients.append(patient_id)
 
         log_print(f"[{patient_id}] Melhor Parâmetro: C={best_C}")
-        log_print(f"[{patient_id}] Sensibilidade: {sen:.4f} | Especificidade: {spe:.4f} | Acurácia: {acc:.4f}")
+        log_print(f"[{patient_id}] Sensibilidade: {sen:.4f} | Especificidade: {spe:.4f} | "
+                  f"Precisão: {pre:.4f} | Acurácia: {acc:.4f}")
 
         # Salva os modelos
         torch.save(
@@ -794,6 +806,10 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         log_print(f"{'='*40}")
         log_print(f"Média Sensibilidade: {np.mean(all_sensitivities):.4f}")
         log_print(f"Média Especificidade: {np.mean(all_specificities):.4f}")
+        # nanmean: precision is NaN for a patient whose model flagged no test window as seizure
+        n_pre_nan = int(np.sum(np.isnan(all_precisions)))
+        pre_note = f"  ({n_pre_nan} paciente(s) sem predições positivas excluído(s))" if n_pre_nan else ""
+        log_print(f"Média Precisão:      {np.nanmean(all_precisions):.4f}{pre_note}")
         log_print(f"Média Acurácia:      {np.mean(all_accuracies):.4f}")
         log_print(f"{'='*40}")
 
@@ -806,13 +822,14 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
 
         patient_labels = trained_patients
         x = np.arange(len(patient_labels))
-        width = 0.25
+        width = 0.2
 
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14, 12))
 
-        ax1.bar(x - width, all_sensitivities, width, label='Sensibilidade', color='#1f77b4')
-        ax1.bar(x, all_specificities, width, label='Especificidade', color='#ff7f0e')
-        ax1.bar(x + width, all_accuracies, width, label='Acurácia', color='#2ca02c')
+        ax1.bar(x - 1.5 * width, all_sensitivities, width, label='Sensibilidade', color='#1f77b4')
+        ax1.bar(x - 0.5 * width, all_specificities, width, label='Especificidade', color='#ff7f0e')
+        ax1.bar(x + 0.5 * width, all_precisions, width, label='Precisão', color='#9467bd')
+        ax1.bar(x + 1.5 * width, all_accuracies, width, label='Acurácia', color='#2ca02c')
 
         ax1.set_ylabel('Score')
         ax1.set_title('Performance SVM Linear (PyTorch) por Paciente')
@@ -822,10 +839,12 @@ def train_patient_specific_models(training_rate=0.50, C_grid=(0.001, 0.01, 0.1, 
         ax1.grid(axis='y', linestyle='--', alpha=0.7)
         ax1.set_ylim([0, 1.05])
 
-        data = [all_sensitivities, all_specificities, all_accuracies]
+        # boxplot does not skip NaN: drop undefined precisions (no positive predictions)
+        valid_precisions = [p for p in all_precisions if not np.isnan(p)]
+        data = [all_sensitivities, all_specificities, valid_precisions, all_accuracies]
         ax2.boxplot(data, patch_artist=True)
         # Set via set_xticklabels: boxplot's `labels` was renamed `tick_labels` in Matplotlib 3.9
-        ax2.set_xticklabels(['Sensibilidade', 'Especificidade', 'Acurácia'])
+        ax2.set_xticklabels(['Sensibilidade', 'Especificidade', 'Precisão', 'Acurácia'])
         ax2.set_title('Distribuição Geral de Performance')
         ax2.set_ylabel('Score')
         ax2.grid(axis='y', linestyle='--', alpha=0.7)
