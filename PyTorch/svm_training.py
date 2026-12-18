@@ -634,13 +634,32 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
     fig.suptitle(f'Evolução por época - SVM Linear (PyTorch) - Paciente {patient_id}  '
                  f'(C escolhido = {C_grid[best_idx]})', fontsize=14)
 
-    def style(ax, title, ylabel, ylim=(-0.03, 1.03)):
+    def zoom_y(ax, margin=0.08):
+        """Fit the y-axis to the plotted lines, with `margin` (fraction of the
+        data range) of padding above the max and below the min. Works in log
+        space when the axis is log-scaled."""
+        ys = [np.asarray(line.get_ydata(), dtype=float) for line in ax.get_lines()]
+        ys = np.concatenate([y[np.isfinite(y)] for y in ys]) if ys else np.array([])
+        is_log = ax.get_yscale() == 'log'
+        if is_log:
+            ys = ys[ys > 0]
+        if ys.size == 0:
+            return
+        lo, hi = float(ys.min()), float(ys.max())
+        if is_log:
+            lo, hi = np.log10(lo), np.log10(hi)
+        pad = (hi - lo) * margin if hi > lo else 0.01
+        lo, hi = lo - pad, hi + pad
+        if is_log:
+            lo, hi = 10 ** lo, 10 ** hi
+        ax.set_ylim(lo, hi)
+
+    def style(ax, title, ylabel):
         ax.set_title(title, loc='left', fontsize=11)
         ax.set_xlabel('Época')
         ax.set_ylabel(ylabel)
         ax.set_xscale(xscale)
-        if ylim is not None:
-            ax.set_ylim(*ylim)
+        zoom_y(ax)
         ax.grid(True, which='major', ls='--', alpha=0.5)
 
     # --- Row 1: one line per C ---
@@ -659,7 +678,7 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
                     zorder=3 if is_best else 2,
                     label=f'C={C}' + ('  ★ escolhido' if is_best else ''))
         style(ax, title, ylabel)
-    axes[0, 0].legend(loc='lower right', fontsize=9)
+    axes[0, 0].legend(loc='best', fontsize=9)
 
     # --- D: chosen C, train vs validation ---
     ax = axes[1, 0]
@@ -682,7 +701,7 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
         loss = np.asarray(final_hist['loss'])
         ax.plot(np.arange(1, len(loss) + 1), loss, color='#444444', lw=1.6, label='Loss - treino (final)')
     ax.set_yscale('log')
-    style(ax, f'E. Loss treino vs validação (CV, C={C_grid[best_idx]})', 'Loss', ylim=None)
+    style(ax, f'E. Loss treino vs validação (CV, C={C_grid[best_idx]})', 'Loss')
 
     # --- F: final model, train vs test ---
     ax = axes[1, 2]
@@ -697,8 +716,8 @@ def plot_epoch_curves(patient_id, C_grid, cv_curves, best_idx, final_hist, out_p
         for ax in (axes[1, 0], axes[1, 1], axes[1, 2]):
             ax.axvline(best_epoch, color='green', ls=':', lw=1.8,
                        label=f'Early stopping (época {best_epoch})')
-    for ax, loc in ((axes[1, 0], 'lower right'), (axes[1, 1], 'upper right'), (axes[1, 2], 'lower right')):
-        ax.legend(loc=loc, fontsize=9)
+    for ax in (axes[1, 0], axes[1, 1], axes[1, 2]):
+        ax.legend(loc='best', fontsize=9)
 
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     fig.savefig(out_path, dpi=200)
